@@ -30,7 +30,9 @@ export interface WordFlowPhonetics {
 
 export interface WordFlowDefinitionItem {
   partOfSpeech?: string;
-  definitions: string[];
+  domain?: string;
+  meaning?: string;
+  definitions?: string[];
 }
 
 export interface WordFlowEntry {

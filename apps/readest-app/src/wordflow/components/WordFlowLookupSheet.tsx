@@ -2,7 +2,7 @@
 
 import { Check, Loader2, Pencil, Volume2, X } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
-import { lookupDictionary } from '../dictionary';
+import { lookupDictionary, normalizeDefinitionItems } from '../dictionary';
 import { getContextsForEntry, getEntryByTerm } from '../storage';
 import { useWordFlowStore } from '../store';
 import {
@@ -151,9 +151,10 @@ export const WordFlowLookupSheet: React.FC = () => {
 
   const currentStatus: WordFlowStatus = entry?.status ?? WF_STATUS.UNSAVED_NEW;
   const translation = dictResult?.translation || entry?.translation || '';
-  const definitions = dictResult?.definitions?.length
+  const rawDefinitions = dictResult?.definitions?.length
     ? dictResult.definitions
     : entry?.definitions || [];
+  const definitions = normalizeDefinitionItems(rawDefinitions);
   const phonetic =
     dictResult?.phonetics?.us ||
     dictResult?.phonetics?.uk ||
@@ -278,7 +279,10 @@ export const WordFlowLookupSheet: React.FC = () => {
                           {item.partOfSpeech}
                         </span>
                       )}
-                      <span>{item.definitions.join(' ; ')}</span>
+                      {item.domain && (
+                        <span className='badge badge-ghost badge-xs mr-1.5'>{item.domain}</span>
+                      )}
+                      <span>{item.texts.join(' ; ')}</span>
                     </div>
                   ))}
                 </div>

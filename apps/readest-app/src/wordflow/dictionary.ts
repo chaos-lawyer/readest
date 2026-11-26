@@ -129,6 +129,84 @@ export async function testNasDictionaryConnection(
   }
 }
 
+export interface NormalizedDefinitionItem {
+  partOfSpeech: string;
+  domain: string;
+  texts: string[];
+}
+
+/**
+ * Safely normalize definition entries from NAS dictionary (`{ partOfSpeech, domain, meaning }`),
+ * Chrome Extension v5 backups, or FreeDictionary (`{ partOfSpeech, definitions: string[] }`).
+ */
+export function normalizeDefinitionItems(raw: unknown): NormalizedDefinitionItem[] {
+  if (!Array.isArray(raw)) return [];
+  const result: NormalizedDefinitionItem[] = [];
+  for (const item of raw) {
+    if (!item) continue;
+    if (typeof item === 'string') {
+      const text = item.trim();
+      if (text) result.push({ partOfSpeech: '', domain: '', texts: [text] });
+      continue;
+    }
+    if (typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const partOfSpeech = typeof obj['partOfSpeech'] === 'string' ? obj['partOfSpeech'].trim() : '';
+    const domain = typeof obj['domain'] === 'string' ? obj['domain'].trim() : '';
+
+    const texts: string[] = [];
+    if (Array.isArray(obj['definitions'])) {
+      for (const d of obj['definitions']) {
+        if (typeof d === 'string' && d.trim()) texts.push(d.trim());
+        else if (
+          d &&
+          typeof d === 'object' &&
+          typeof (d as Record<string, unknown>)['definition'] === 'string'
+        ) {
+          const dt = String((d as Record<string, unknown>)['definition']).trim();
+          if (dt) texts.push(dt);
+        }
+      }
+    }
+    if (typeof obj['meaning'] === 'string' && obj['meaning'].trim()) {
+      texts.push(obj['meaning'].trim());
+    }
+    if (typeof obj['definition'] === 'string' && obj['definition'].trim()) {
+      texts.push(obj['definition'].trim());
+    }
+    if (texts.length > 0) {
+      result.push({ partOfSpeech, domain, texts });
+    }
+  }
+  return result;
+}
+
+function parsePipeDelimitedDefinitions(rawTranslation: string): WordFlowDefinitionItem[] {
+  const items: WordFlowDefinitionItem[] = [];
+  for (const part of rawTranslation.split(/\s*\|\s*/)) {
+    const trimmed = part.trim();
+    if (!trimmed || /^原型:/.test(trimmed)) continue;
+    let text = trimmed;
+    let partOfSpeech = '';
+    let domain = '';
+
+    const posMatch = text.match(/^([a-zA-Z]+\.)\s*/);
+    if (posMatch) {
+      partOfSpeech = posMatch[1] || '';
+      text = text.slice(posMatch[0].length);
+    }
+    const domainMatch = text.match(/^(\[[^\]]+\])\s*/);
+    if (domainMatch) {
+      domain = domainMatch[1] || '';
+      text = text.slice(domainMatch[0].length);
+    }
+    if (text) {
+      items.push({ partOfSpeech, domain, meaning: text, definitions: [text] });
+    }
+  }
+  return items;
+}
+
 async function tryNasLookup(
   baseUrl: string,
   token: string,
@@ -148,16 +226,43 @@ async function tryNasLookup(
       entry?: {
         word?: string;
         translation?: string;
+        phonetic?: string;
         phonetics?: WordFlowPhonetics;
         definitions?: WordFlowDefinitionItem[];
       };
     };
     if (!data?.found || !data.entry) return null;
+
+    const rawTranslation = data.entry.translation || '';
+    const normalizedDefs = normalizeDefinitionItems(data.entry.definitions).map((item) => ({
+      partOfSpeech: item.partOfSpeech,
+      domain: item.domain,
+      meaning: item.texts.join(' ; '),
+      definitions: item.texts,
+    }));
+    const finalDefs =
+      normalizedDefs.length > 0
+        ? normalizedDefs
+        : rawTranslation
+          ? parsePipeDelimitedDefinitions(rawTranslation)
+          : [];
+
+    let rawPhonetic = typeof data.entry.phonetic === 'string' ? data.entry.phonetic.trim() : '';
+    if (rawPhonetic && /[\u4e00-\u9fa5]/.test(rawPhonetic)) {
+      rawPhonetic = '';
+    }
+    const phonetics: WordFlowPhonetics =
+      data.entry.phonetics && (data.entry.phonetics.us || data.entry.phonetics.uk)
+        ? data.entry.phonetics
+        : rawPhonetic
+          ? { us: rawPhonetic, uk: rawPhonetic }
+          : {};
+
     return {
       word: data.entry.word || normalized,
-      translation: data.entry.translation || '',
-      phonetics: data.entry.phonetics || {},
-      definitions: Array.isArray(data.entry.definitions) ? data.entry.definitions : [],
+      translation: finalDefs.length > 0 ? '' : rawTranslation,
+      phonetics,
+      definitions: finalDefs,
       provider: 'nas_dict',
       lookupStatus: 'ok',
     };

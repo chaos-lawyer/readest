@@ -5,6 +5,7 @@ import {
   normalizeTerm,
   stringHash,
 } from '@/wordflow/normalization';
+import { normalizeDefinitionItems } from '@/wordflow/dictionary';
 import { attachWordFlowToDocument, detachWordFlowFromDocument } from '@/wordflow/highlighter';
 import { useWordFlowStore } from '@/wordflow/store';
 import { WF_STATUS } from '@/wordflow/types';
@@ -82,5 +83,19 @@ describe('WordFlow Readest module', () => {
     });
     const auth = buildWebDavAuthHeaders('user', 'pass123');
     expect(auth['Authorization']).toBe(`Basic ${btoa('user:pass123')}`);
+  });
+
+  it('normalizes NAS/extension meaning-style and FreeDictionary definitions safely', () => {
+    const normalized = normalizeDefinitionItems([
+      { partOfSpeech: 'n.', domain: '[计]', meaning: '缓冲区' },
+      { partOfSpeech: 'verb', definitions: ['to run', 'to operate'] },
+      { partOfSpeech: 'adj.' },
+      'plain text definition',
+    ]);
+    expect(normalized).toEqual([
+      { partOfSpeech: 'n.', domain: '[计]', texts: ['缓冲区'] },
+      { partOfSpeech: 'verb', domain: '', texts: ['to run', 'to operate'] },
+      { partOfSpeech: '', domain: '', texts: ['plain text definition'] },
+    ]);
   });
 });
