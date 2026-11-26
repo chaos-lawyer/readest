@@ -114,6 +114,14 @@ export interface WordFlowSettings {
   webdavUsername: string;
   webdavPassword: string;
   webdavLastSync: string | null;
+  ankiConnectUrl: string;
+  ankiDeckName: string;
+  ankiBasicAuthUser: string;
+  ankiBasicAuthPass: string;
+  ankiApiKey: string;
+  ankiAutoSyncEnabled: boolean;
+  ankiAutoWebSync: boolean;
+  ankiLastSync: string | null;
 }
 
 export const DEFAULT_WORDFLOW_SETTINGS: WordFlowSettings = {
@@ -130,6 +138,14 @@ export const DEFAULT_WORDFLOW_SETTINGS: WordFlowSettings = {
   webdavUsername: '',
   webdavPassword: '',
   webdavLastSync: null,
+  ankiConnectUrl: 'http://127.0.0.1:8765',
+  ankiDeckName: 'WordFlow',
+  ankiBasicAuthUser: '',
+  ankiBasicAuthPass: '',
+  ankiApiKey: '',
+  ankiAutoSyncEnabled: false,
+  ankiAutoWebSync: true,
+  ankiLastSync: null,
 };
 
 export interface DictionaryLookupResult {

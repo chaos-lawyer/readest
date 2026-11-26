@@ -1,6 +1,12 @@
 'use client';
 
 import { create } from 'zustand';
+import {
+  extractAnkiConfig,
+  syncAllEntriesToAnki,
+  syncEntryToAnki,
+  type BatchAnkiSyncResult,
+} from './ankiSync';
 import { authenticateGDrive, getGDriveUserEmail, syncWithGoogleDrive } from './gdriveSync';
 import { syncWithWebDav } from './webdavSync';
 import { normalizeTerm } from './normalization';
@@ -48,6 +54,7 @@ interface WordFlowState {
   disconnectGDrive: () => void;
   syncGDriveNow: () => Promise<{ syncedAt: string; entryCount: number }>;
   syncWebDavNow: () => Promise<{ syncedAt: string; entryCount: number; remoteFound: boolean }>;
+  syncAnkiNow: () => Promise<BatchAnkiSyncResult>;
 }
 
 let initPromise: Promise<void> | null = null;
@@ -140,6 +147,12 @@ export const useWordFlowStore = create<WordFlowState>((set, get) => ({
   saveWord: async (input) => {
     const saved = await saveWordEntry(input);
     await get().refreshEntries();
+    const { settings } = get();
+    if (settings.ankiAutoSyncEnabled && settings.ankiConnectUrl?.trim()) {
+      void syncEntryToAnki(saved, extractAnkiConfig(settings), { triggerWebSync: true }).catch(
+        (err) => console.warn('Silent Anki sync skipped:', err),
+      );
+    }
     return saved;
   },
 
@@ -236,6 +249,25 @@ export const useWordFlowStore = create<WordFlowState>((set, get) => ({
       return result;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'WebDAV 同步失败';
+      set({ isSyncing: false, syncMessage: msg });
+      throw err;
+    }
+  },
+
+  syncAnkiNow: async () => {
+    const { settings } = get();
+    set({ isSyncing: true, syncMessage: '正在同步至 Anki...' });
+    try {
+      const result = await syncAllEntriesToAnki(extractAnkiConfig(settings));
+      await get().refreshEntries();
+      get().updateSettings({ ankiLastSync: result.syncedAt });
+      const summary = `Anki 同步完成：新增 ${result.added}、更新 ${result.updated}、暂停 ${result.suspended}${
+        result.failed > 0 ? `，失败 ${result.failed}（${result.firstError}）` : ''
+      }`;
+      set({ isSyncing: false, syncMessage: summary });
+      return result;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Anki 同步失败';
       set({ isSyncing: false, syncMessage: msg });
       throw err;
     }

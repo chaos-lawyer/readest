@@ -5,6 +5,7 @@ import {
   normalizeTerm,
   stringHash,
 } from '@/wordflow/normalization';
+import { buildAnkiNoteFields, testAnkiConnection } from '@/wordflow/ankiSync';
 import { normalizeDefinitionItems } from '@/wordflow/dictionary';
 import { attachWordFlowToDocument, detachWordFlowFromDocument } from '@/wordflow/highlighter';
 import { useWordFlowStore } from '@/wordflow/store';
@@ -97,5 +98,72 @@ describe('WordFlow Readest module', () => {
       { partOfSpeech: 'verb', domain: '', texts: ['to run', 'to operate'] },
       { partOfSpeech: '', domain: '', texts: ['plain text definition'] },
     ]);
+  });
+
+  it('builds WordFlow Card fields and sends Basic Auth + API Key to AnkiConnect', async () => {
+    const fields = buildAnkiNoteFields(
+      {
+        stableId: 'entry:test-1',
+        normalizedTerm: 'ephemeral',
+        displayForm: 'ephemeral',
+        language: 'en',
+        status: WF_STATUS.LEARNING,
+        isPhrase: 0,
+        translation: '短暂的',
+        definitions: [{ partOfSpeech: 'adj.', domain: '[文]', meaning: '转瞬即逝的' }],
+        phonetics: { us: '/ɪˈfem.ər.əl/' },
+        customDefinition: '朝生暮死',
+        createdAt: 1,
+        updatedAt: 1,
+        lastSeenAt: 1,
+      },
+      [
+        {
+          stableId: 'ctx:1',
+          entryStableId: 'entry:test-1',
+          sentence: 'Fame is ephemeral in modern media.',
+          fingerprint: 'fp1',
+          createdAt: 10,
+          updatedAt: 10,
+        },
+      ],
+    );
+    expect(fields.WordFlowId).toBe('entry:test-1');
+    expect(fields.Word).toBe('ephemeral');
+    expect(fields.UserNote).toBe('朝生暮死');
+    expect(fields.Definitions).toContain('短暂的');
+    expect(fields.Definitions).toContain('转瞬即逝的');
+    expect(fields.LatestExample).toContain('current-word-highlight');
+
+    let capturedAuth = '';
+    let capturedBody = '';
+    const mockFetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      capturedAuth = (init?.headers as Record<string, string>)?.['Authorization'] || '';
+      capturedBody = String(init?.body || '');
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ result: 6, error: null }),
+      } as Response;
+    }) as typeof fetch;
+
+    const conn = await testAnkiConnection(
+      {
+        ankiConnectUrl: 'https://anki.example.com',
+        ankiDeckName: 'WordFlow',
+        ankiBasicAuthUser: 'alice',
+        ankiBasicAuthPass: 'secret',
+        ankiApiKey: 'my-key',
+      },
+      mockFetch,
+    );
+    expect(conn.ok).toBe(true);
+    expect(conn.version).toBe(6);
+    expect(capturedAuth).toBe(`Basic ${btoa('alice:secret')}`);
+    expect(JSON.parse(capturedBody)).toMatchObject({
+      action: 'version',
+      version: 6,
+      key: 'my-key',
+    });
   });
 });

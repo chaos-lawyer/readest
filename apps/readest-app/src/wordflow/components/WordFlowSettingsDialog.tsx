@@ -1,7 +1,18 @@
 'use client';
 
-import { Cloud, Download, HardDrive, Loader2, RefreshCw, Server, Upload, X } from 'lucide-react';
+import {
+  Cloud,
+  Download,
+  HardDrive,
+  Layers,
+  Loader2,
+  RefreshCw,
+  Server,
+  Upload,
+  X,
+} from 'lucide-react';
 import React, { useRef, useState } from 'react';
+import { extractAnkiConfig, testAnkiConnection } from '../ankiSync';
 import { testNasDictionaryConnection } from '../dictionary';
 import { useWordFlowStore } from '../store';
 import { testWebDavConnection } from '../webdavSync';
@@ -21,6 +32,7 @@ export const WordFlowSettingsDialog: React.FC = () => {
   const disconnectGDrive = useWordFlowStore((s) => s.disconnectGDrive);
   const syncGDriveNow = useWordFlowStore((s) => s.syncGDriveNow);
   const syncWebDavNow = useWordFlowStore((s) => s.syncWebDavNow);
+  const syncAnkiNow = useWordFlowStore((s) => s.syncAnkiNow);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [clientIdDraft, setClientIdDraft] = useState(settings.gdriveClientId);
@@ -28,6 +40,9 @@ export const WordFlowSettingsDialog: React.FC = () => {
   const [showManualToken, setShowManualToken] = useState(false);
   const [webdavStatus, setWebdavStatus] = useState('');
   const [testingWebdav, setTestingWebdav] = useState(false);
+  const [ankiStatus, setAnkiStatus] = useState('');
+  const [testingAnki, setTestingAnki] = useState(false);
+  const [showAnkiAuth, setShowAnkiAuth] = useState(false);
   const [nasStatus, setNasStatus] = useState('');
   const [testingNas, setTestingNas] = useState(false);
   const [localMsg, setLocalMsg] = useState('');
@@ -116,6 +131,26 @@ export const WordFlowSettingsDialog: React.FC = () => {
       await syncWebDavNow();
     } catch (err) {
       setLocalMsg(err instanceof Error ? err.message : 'WebDAV 同步失败');
+    }
+  };
+
+  const handleTestAnki = async () => {
+    setTestingAnki(true);
+    setAnkiStatus('');
+    try {
+      const res = await testAnkiConnection(extractAnkiConfig(settings));
+      setAnkiStatus(res.message);
+    } finally {
+      setTestingAnki(false);
+    }
+  };
+
+  const handleSyncAnki = async () => {
+    setLocalMsg('');
+    try {
+      await syncAnkiNow();
+    } catch (err) {
+      setLocalMsg(err instanceof Error ? err.message : 'Anki 同步失败');
     }
   };
 
@@ -265,6 +300,115 @@ export const WordFlowSettingsDialog: React.FC = () => {
                 </button>
               </div>
               {webdavStatus && <div className='text-xs opacity-75'>{webdavStatus}</div>}
+            </div>
+          </div>
+
+          {/* Anki Sync (AnkiConnect) */}
+          <div className='border-base-300 space-y-2 border-t pt-3'>
+            <div className='flex items-center justify-between'>
+              <span className='flex items-center gap-1.5 text-xs font-semibold'>
+                <Layers size={14} />
+                Anki 同步（WordFlow Card）
+              </span>
+              <button
+                type='button'
+                className='btn btn-ghost btn-xs text-[11px]'
+                onClick={() => setShowAnkiAuth((v) => !v)}
+              >
+                {showAnkiAuth ? '收起鉴权' : '认证 / Key'}
+              </button>
+            </div>
+            <div className='space-y-2'>
+              <div className='flex gap-2'>
+                <input
+                  type='url'
+                  value={settings.ankiConnectUrl}
+                  onChange={(e) => updateSettings({ ankiConnectUrl: e.target.value })}
+                  placeholder='http://127.0.0.1:8765'
+                  className='input input-bordered input-xs flex-1'
+                />
+                <input
+                  type='text'
+                  value={settings.ankiDeckName}
+                  onChange={(e) => updateSettings({ ankiDeckName: e.target.value })}
+                  placeholder='牌组名 (WordFlow)'
+                  className='input input-bordered input-xs w-28'
+                />
+              </div>
+              {showAnkiAuth && (
+                <div className='space-y-1.5'>
+                  <div className='flex gap-2'>
+                    <input
+                      type='text'
+                      value={settings.ankiBasicAuthUser}
+                      onChange={(e) => updateSettings({ ankiBasicAuthUser: e.target.value })}
+                      placeholder='Basic Auth 用户名（可选）'
+                      className='input input-bordered input-xs flex-1'
+                    />
+                    <input
+                      type='password'
+                      value={settings.ankiBasicAuthPass}
+                      onChange={(e) => updateSettings({ ankiBasicAuthPass: e.target.value })}
+                      placeholder='Basic Auth 密码'
+                      className='input input-bordered input-xs flex-1'
+                    />
+                  </div>
+                  <input
+                    type='password'
+                    value={settings.ankiApiKey}
+                    onChange={(e) => updateSettings({ ankiApiKey: e.target.value })}
+                    placeholder='AnkiConnect API Key（可选）'
+                    className='input input-bordered input-xs w-full'
+                  />
+                </div>
+              )}
+              <label className='flex cursor-pointer items-center justify-between'>
+                <span className='text-xs opacity-80'>标词保存时自动静默同步到 Anki</span>
+                <input
+                  type='checkbox'
+                  className='toggle toggle-xs'
+                  checked={settings.ankiAutoSyncEnabled}
+                  onChange={(e) => updateSettings({ ankiAutoSyncEnabled: e.target.checked })}
+                />
+              </label>
+              <label className='flex cursor-pointer items-center justify-between'>
+                <span className='text-xs opacity-80'>同步后触发 AnkiWeb 云同步</span>
+                <input
+                  type='checkbox'
+                  className='toggle toggle-xs'
+                  checked={settings.ankiAutoWebSync}
+                  onChange={(e) => updateSettings({ ankiAutoWebSync: e.target.checked })}
+                />
+              </label>
+              {settings.ankiLastSync && (
+                <div className='text-base-content/60 text-[11px]'>
+                  上次同步：{new Date(settings.ankiLastSync).toLocaleString()}
+                </div>
+              )}
+              <div className='flex gap-2'>
+                <button
+                  type='button'
+                  disabled={testingAnki || isSyncing}
+                  className='btn btn-outline btn-xs'
+                  onClick={() => void handleTestAnki()}
+                >
+                  {testingAnki ? '测试中...' : '测试连接'}
+                </button>
+                <button
+                  type='button'
+                  disabled={isSyncing || !settings.ankiConnectUrl.trim()}
+                  className='btn btn-primary btn-xs flex-1 gap-1.5'
+                  onClick={() => void handleSyncAnki()}
+                >
+                  {isSyncing ? (
+                    <Loader2 size={13} className='animate-spin' />
+                  ) : (
+                    <RefreshCw size={13} />
+                  )}
+                  立即同步至 Anki
+                </button>
+              </div>
+              {ankiStatus && <div className='text-xs opacity-75'>{ankiStatus}</div>}
             </div>
           </div>
 

@@ -137,6 +137,33 @@ export async function getContextsForEntry(entryStableId: string): Promise<WordFl
   return rows.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
 }
 
+export async function getAllContextsByEntry(): Promise<Map<string, WordFlowContext[]>> {
+  const db = await openDb();
+  const tx = db.transaction('contexts', 'readonly');
+  const all = (await reqToPromise(tx.objectStore('contexts').getAll())) as WordFlowContext[];
+  const map = new Map<string, WordFlowContext[]>();
+  for (const ctx of all) {
+    const list = map.get(ctx.entryStableId) || [];
+    list.push(ctx);
+    map.set(ctx.entryStableId, list);
+  }
+  return map;
+}
+
+export async function updateEntryAnkiNoteId(
+  stableId: string,
+  ankiNoteId: number | null,
+): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction('entries', 'readwrite');
+  const store = tx.objectStore('entries');
+  const existing = (await reqToPromise(store.get(stableId))) as WordFlowEntry | undefined;
+  if (existing) {
+    store.put({ ...existing, ankiNoteId });
+  }
+  await txDone(tx);
+}
+
 export async function getDictCache(key: string): Promise<DictionaryLookupResult | null> {
   try {
     const db = await openDb();
