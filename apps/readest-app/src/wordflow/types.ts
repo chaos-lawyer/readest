@@ -61,6 +61,7 @@ export interface WordFlowContext {
   entryStableId: string;
   sourceStableId?: string | null;
   sentence: string;
+  translation?: string;
   sentenceTranslation?: string;
   sourceTitle?: string;
   sourceUrl?: string;
@@ -103,6 +104,8 @@ export interface WordFlowBackupV5 {
 export interface WordFlowSettings {
   enabled: boolean;
   highlightNewWords: boolean;
+  hoverLookupEnabled: boolean;
+  hoverDelayMs: number;
   nasDictEnabled: boolean;
   nasDictUrl: string;
   nasDictToken: string;
@@ -122,11 +125,18 @@ export interface WordFlowSettings {
   ankiAutoSyncEnabled: boolean;
   ankiAutoWebSync: boolean;
   ankiLastSync: string | null;
+  sentenceTranslationEnabled: boolean;
+  sentenceTranslationProvider: 'google' | 'ai';
+  aiTranslationUrl: string;
+  aiTranslationApiKey: string;
+  aiTranslationModel: string;
 }
 
 export const DEFAULT_WORDFLOW_SETTINGS: WordFlowSettings = {
   enabled: true,
   highlightNewWords: true,
+  hoverLookupEnabled: true,
+  hoverDelayMs: 260,
   nasDictEnabled: false,
   nasDictUrl: '',
   nasDictToken: '',
@@ -146,6 +156,11 @@ export const DEFAULT_WORDFLOW_SETTINGS: WordFlowSettings = {
   ankiAutoSyncEnabled: false,
   ankiAutoWebSync: true,
   ankiLastSync: null,
+  sentenceTranslationEnabled: true,
+  sentenceTranslationProvider: 'google',
+  aiTranslationUrl: '',
+  aiTranslationApiKey: '',
+  aiTranslationModel: 'gpt-4o-mini',
 };
 
 export interface DictionaryLookupResult {
@@ -157,10 +172,19 @@ export interface DictionaryLookupResult {
   lookupStatus: 'ok' | 'partial' | 'not_found';
 }
 
+export interface LookupAnchorRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
 export interface ActiveLookupRequest {
   term: string;
   displayForm: string;
   sentence: string;
   bookTitle: string;
   bookKey: string;
+  trigger?: 'hover' | 'click';
+  anchorRect?: LookupAnchorRect;
 }

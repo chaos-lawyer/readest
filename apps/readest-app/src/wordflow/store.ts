@@ -10,6 +10,7 @@ import {
 import { authenticateGDrive, getGDriveUserEmail, syncWithGoogleDrive } from './gdriveSync';
 import { syncWithWebDav } from './webdavSync';
 import { normalizeTerm } from './normalization';
+import { translateSentence } from './sentenceTranslation';
 import {
   exportBackupV5,
   getAllEntries,
@@ -17,6 +18,7 @@ import {
   loadWordFlowSettings,
   saveWordEntry,
   saveWordFlowSettings,
+  updateContextTranslation,
   type ImportSummary,
   type SaveWordInput,
 } from './storage';
@@ -35,6 +37,8 @@ interface WordFlowState {
   entriesCount: number;
   entriesVersion: number;
   activeLookup: ActiveLookupRequest | null;
+  isLookupPinned: boolean;
+  isLookupHovered: boolean;
   isSettingsOpen: boolean;
   isSyncing: boolean;
   syncMessage: string;
@@ -45,6 +49,8 @@ interface WordFlowState {
   toggleEnabled: () => void;
   openLookup: (req: ActiveLookupRequest) => void;
   closeLookup: () => void;
+  setLookupPinned: (pinned: boolean) => void;
+  setLookupHovered: (hovered: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   saveWord: (input: SaveWordInput) => Promise<WordFlowEntry>;
   exportJsonBackup: () => Promise<WordFlowBackupV5>;
@@ -85,6 +91,8 @@ export const useWordFlowStore = create<WordFlowState>((set, get) => ({
   entriesCount: 0,
   entriesVersion: 0,
   activeLookup: null,
+  isLookupPinned: false,
+  isLookupHovered: false,
   isSettingsOpen: false,
   isSyncing: false,
   syncMessage: '',
@@ -140,15 +148,43 @@ export const useWordFlowStore = create<WordFlowState>((set, get) => ({
     get().updateSettings({ enabled: !current });
   },
 
-  openLookup: (req) => set({ activeLookup: req }),
-  closeLookup: () => set({ activeLookup: null }),
+  openLookup: (req) => set({ activeLookup: req, isLookupPinned: false }),
+  closeLookup: () => set({ activeLookup: null, isLookupPinned: false, isLookupHovered: false }),
+  setLookupPinned: (pinned) => set({ isLookupPinned: pinned }),
+  setLookupHovered: (hovered) => set({ isLookupHovered: hovered }),
   setSettingsOpen: (open) => set({ isSettingsOpen: open }),
 
   saveWord: async (input) => {
-    const saved = await saveWordEntry(input);
+    const { entry: saved, savedContext, contextNeedsTranslation } = await saveWordEntry(input);
     await get().refreshEntries();
     const { settings } = get();
-    if (settings.ankiAutoSyncEnabled && settings.ankiConnectUrl?.trim()) {
+    const shouldTranslate =
+      settings.sentenceTranslationEnabled && savedContext && contextNeedsTranslation;
+
+    if (shouldTranslate) {
+      void (async () => {
+        try {
+          const translated = await translateSentence(savedContext.sentence, settings);
+          if (translated) {
+            await updateContextTranslation(
+              savedContext.stableId,
+              savedContext.sentence,
+              translated,
+            );
+            set((state) => ({ entriesVersion: state.entriesVersion + 1 }));
+          }
+        } catch (err) {
+          console.warn('Background sentence translation failed:', err);
+        } finally {
+          const latestSettings = get().settings;
+          if (latestSettings.ankiAutoSyncEnabled && latestSettings.ankiConnectUrl?.trim()) {
+            void syncEntryToAnki(saved, extractAnkiConfig(latestSettings), {
+              triggerWebSync: true,
+            }).catch((err) => console.warn('Silent Anki sync skipped:', err));
+          }
+        }
+      })();
+    } else if (settings.ankiAutoSyncEnabled && settings.ankiConnectUrl?.trim()) {
       void syncEntryToAnki(saved, extractAnkiConfig(settings), { triggerWebSync: true }).catch(
         (err) => console.warn('Silent Anki sync skipped:', err),
       );

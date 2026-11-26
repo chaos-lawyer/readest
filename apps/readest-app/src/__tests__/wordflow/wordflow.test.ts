@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   extractSentenceFromNode,
   isEnglishPhrase,
@@ -8,6 +8,7 @@ import {
 import { buildAnkiNoteFields, testAnkiConnection } from '@/wordflow/ankiSync';
 import { normalizeDefinitionItems } from '@/wordflow/dictionary';
 import { attachWordFlowToDocument, detachWordFlowFromDocument } from '@/wordflow/highlighter';
+import { translateWithAi, translateWithGoogle } from '@/wordflow/sentenceTranslation';
 import { useWordFlowStore } from '@/wordflow/store';
 import { WF_STATUS } from '@/wordflow/types';
 import { buildWebDavAuthHeaders, resolveWebDavFileUrl } from '@/wordflow/webdavSync';
@@ -165,5 +166,79 @@ describe('WordFlow Readest module', () => {
       version: 6,
       key: 'my-key',
     });
+  });
+
+  it('translates sentences via Google and OpenAI-compatible AI endpoints', async () => {
+    const googleMock = (async () =>
+      ({
+        ok: true,
+        status: 200,
+        json: async () => [
+          [
+            ['知识就是', 'Knowledge is '],
+            ['力量。', 'power.'],
+          ],
+        ],
+      }) as Response) as typeof fetch;
+    const googleRes = await translateWithGoogle('Knowledge is power.', googleMock);
+    expect(googleRes).toBe('知识就是力量。');
+
+    const aiMock = (async () =>
+      ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [{ message: { content: '“知识就是力量。”' } }],
+        }),
+      }) as Response) as typeof fetch;
+    const aiRes = await translateWithAi(
+      'Knowledge is power.',
+      {
+        aiTranslationUrl: 'https://api.example.com/v1',
+        aiTranslationApiKey: 'sk-test',
+        aiTranslationModel: 'gpt-4o-mini',
+      },
+      aiMock,
+    );
+    expect(aiRes).toBe('知识就是力量。');
+  });
+
+  it('triggers hover lookup on desktop mouse pointerover after configured delay', () => {
+    vi.useFakeTimers();
+    try {
+      const doc = document.implementation.createHTMLDocument('chapter-hover');
+      doc.body.innerHTML = '<p>A serendipity moment.</p>';
+
+      useWordFlowStore.setState({
+        initialized: true,
+        settings: {
+          ...useWordFlowStore.getState().settings,
+          enabled: true,
+          hoverLookupEnabled: true,
+          hoverDelayMs: 200,
+        },
+        statusMap: new Map(),
+        activeLookup: null,
+        isLookupPinned: false,
+      });
+
+      attachWordFlowToDocument(doc, { bookKey: 'book-hover', bookTitle: 'Hover Book' });
+      const target = doc.body.querySelector<HTMLElement>('.wf-word[data-wf-term="serendipity"]')!;
+      const ev = new Event('pointerover', { bubbles: true }) as PointerEvent;
+      Object.defineProperty(ev, 'pointerType', { value: 'mouse' });
+      target.dispatchEvent(ev);
+
+      expect(useWordFlowStore.getState().activeLookup).toBeNull();
+      vi.advanceTimersByTime(220);
+
+      const lookup = useWordFlowStore.getState().activeLookup;
+      expect(lookup?.term).toBe('serendipity');
+      expect(lookup?.trigger).toBe('hover');
+      expect(lookup?.anchorRect).toBeDefined();
+
+      detachWordFlowFromDocument(doc);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -1,6 +1,6 @@
 import { extractSentenceFromNode, isEnglishPhrase, normalizeTerm } from './normalization';
 import { useWordFlowStore } from './store';
-import { WF_STATUS, type WordFlowStatus } from './types';
+import { WF_STATUS, type LookupAnchorRect, type WordFlowStatus } from './types';
 
 const STYLE_ATTR = 'data-wordflow-style';
 const WORD_CLASS = 'wf-word';
@@ -186,8 +186,54 @@ export function detachWordFlowFromDocument(doc: Document): void {
   attachedDocs.delete(doc);
 }
 
+let hoverOpenTimer: ReturnType<typeof setTimeout> | null = null;
+let hoverCloseTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearHoverOpenTimer(): void {
+  if (hoverOpenTimer) {
+    clearTimeout(hoverOpenTimer);
+    hoverOpenTimer = null;
+  }
+}
+
+export function cancelHoverLookupClose(): void {
+  if (hoverCloseTimer) {
+    clearTimeout(hoverCloseTimer);
+    hoverCloseTimer = null;
+  }
+}
+
+export function scheduleHoverLookupClose(delayMs = 220): void {
+  cancelHoverLookupClose();
+  hoverCloseTimer = setTimeout(() => {
+    hoverCloseTimer = null;
+    const state = useWordFlowStore.getState();
+    if (
+      state.activeLookup?.trigger === 'hover' &&
+      !state.isLookupPinned &&
+      !state.isLookupHovered
+    ) {
+      state.closeLookup();
+    }
+  }, delayMs);
+}
+
+function computeViewportAnchorRect(doc: Document, el: HTMLElement): LookupAnchorRect {
+  const rect = el.getBoundingClientRect();
+  const frameEl = doc.defaultView?.frameElement as HTMLElement | null | undefined;
+  const frameRect = frameEl?.getBoundingClientRect?.();
+  const offsetX = frameRect ? frameRect.left : 0;
+  const offsetY = frameRect ? frameRect.top : 0;
+  return {
+    left: rect.left + offsetX,
+    top: rect.top + offsetY,
+    right: rect.right + offsetX,
+    bottom: rect.bottom + offsetY,
+  };
+}
+
 /**
- * Attach WordFlow highlighting and tap/click word lookup to a foliate-js chapter Document.
+ * Attach WordFlow highlighting and tap/hover word lookup to a foliate-js chapter Document.
  * Safe to call multiple times for the same Document.
  */
 export function attachWordFlowToDocument(
@@ -214,6 +260,73 @@ export function attachWordFlowToDocument(
     wrapTextNodesInDocument(doc, state.statusMap);
   }
 
+  let hoveredWordEl: HTMLElement | null = null;
+  let lastTouchAt = 0;
+
+  const onTouchStart = () => {
+    lastTouchAt = Date.now();
+    clearHoverOpenTimer();
+  };
+
+  const onPointerOver = (event: PointerEvent) => {
+    if (event.pointerType && event.pointerType !== 'mouse') return;
+    if (Date.now() - lastTouchAt < 800) return;
+
+    const wfState = useWordFlowStore.getState();
+    if (!wfState.settings.enabled || !wfState.settings.hoverLookupEnabled) return;
+    if (wfState.isLookupPinned) return;
+
+    const selection = doc.getSelection?.();
+    if (selection && !selection.isCollapsed && selection.toString().trim().length > 0) {
+      return;
+    }
+
+    const target = event.target as HTMLElement | null;
+    const wordEl = target?.closest?.(`.${WORD_CLASS}`) as HTMLElement | null;
+    if (!wordEl || wordEl === hoveredWordEl) return;
+
+    const term = wordEl.dataset['wfTerm'] || normalizeTerm(wordEl.textContent);
+    if (!term) return;
+
+    hoveredWordEl = wordEl;
+    clearHoverOpenTimer();
+    cancelHoverLookupClose();
+
+    const delay = Math.max(80, Math.min(1200, Number(wfState.settings.hoverDelayMs) || 260));
+    hoverOpenTimer = setTimeout(() => {
+      hoverOpenTimer = null;
+      if (hoveredWordEl !== wordEl || !wordEl.isConnected) return;
+      const latestState = useWordFlowStore.getState();
+      if (!latestState.settings.enabled || !latestState.settings.hoverLookupEnabled) return;
+      if (latestState.isLookupPinned) return;
+
+      const meta = attachedDocs.get(doc);
+      const displayForm = (wordEl.textContent || term).trim();
+      const sentence = extractSentenceFromNode(wordEl, displayForm);
+      const anchorRect = computeViewportAnchorRect(doc, wordEl);
+
+      latestState.openLookup({
+        term,
+        displayForm,
+        sentence,
+        bookTitle: meta?.bookTitle || options.bookTitle,
+        bookKey: meta?.bookKey || options.bookKey,
+        trigger: 'hover',
+        anchorRect,
+      });
+    }, delay);
+  };
+
+  const onPointerOut = (event: PointerEvent) => {
+    if (event.pointerType && event.pointerType !== 'mouse') return;
+    if (!hoveredWordEl) return;
+    const related = event.relatedTarget as HTMLElement | null;
+    if (related && hoveredWordEl.contains(related)) return;
+    hoveredWordEl = null;
+    clearHoverOpenTimer();
+    scheduleHoverLookupClose(220);
+  };
+
   const onClickCapture = (event: MouseEvent) => {
     const wfState = useWordFlowStore.getState();
     if (!wfState.settings.enabled) return;
@@ -234,6 +347,8 @@ export function attachWordFlowToDocument(
     // Prevent Readest page-turn / toolbar toggle when tapping a highlighted word
     event.preventDefault();
     event.stopPropagation();
+    clearHoverOpenTimer();
+    cancelHoverLookupClose();
 
     const meta = attachedDocs.get(doc);
     const displayForm = (wordEl.textContent || term).trim();
@@ -245,6 +360,7 @@ export function attachWordFlowToDocument(
       sentence,
       bookTitle: meta?.bookTitle || options.bookTitle,
       bookKey: meta?.bookKey || options.bookKey,
+      trigger: 'click',
     });
   };
 
@@ -275,9 +391,13 @@ export function attachWordFlowToDocument(
       sentence,
       bookTitle: meta?.bookTitle || options.bookTitle,
       bookKey: meta?.bookKey || options.bookKey,
+      trigger: 'click',
     });
   };
 
+  doc.addEventListener('touchstart', onTouchStart, { passive: true });
+  doc.addEventListener('pointerover', onPointerOver);
+  doc.addEventListener('pointerout', onPointerOut);
   doc.addEventListener('click', onClickCapture, { capture: true });
   doc.addEventListener('keydown', onKeyDown);
 
@@ -285,6 +405,10 @@ export function attachWordFlowToDocument(
     bookKey: options.bookKey,
     bookTitle: options.bookTitle,
     cleanup: () => {
+      clearHoverOpenTimer();
+      doc.removeEventListener('touchstart', onTouchStart);
+      doc.removeEventListener('pointerover', onPointerOver);
+      doc.removeEventListener('pointerout', onPointerOut);
       doc.removeEventListener('click', onClickCapture, { capture: true });
       doc.removeEventListener('keydown', onKeyDown);
     },

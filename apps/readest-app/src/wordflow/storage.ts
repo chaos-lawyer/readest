@@ -200,11 +200,18 @@ export interface SaveWordInput {
   customDefinition?: string;
   dictionary?: DictionaryLookupResult | null;
   sentence?: string;
+  sentenceTranslation?: string;
   bookTitle?: string;
   bookKey?: string;
 }
 
-export async function saveWordEntry(input: SaveWordInput): Promise<WordFlowEntry> {
+export interface SaveWordResult {
+  entry: WordFlowEntry;
+  savedContext: WordFlowContext | null;
+  contextNeedsTranslation: boolean;
+}
+
+export async function saveWordEntry(input: SaveWordInput): Promise<SaveWordResult> {
   const normalizedTerm = normalizeTerm(input.term);
   if (!normalizedTerm) throw new Error('Invalid empty term');
 
@@ -255,6 +262,9 @@ export async function saveWordEntry(input: SaveWordInput): Promise<WordFlowEntry
   // If this word was previously deleted, remove its tombstone since user re-saved it
   tombstoneStore.delete(stableId);
 
+  let savedContext: WordFlowContext | null = null;
+  let contextNeedsTranslation = false;
+
   const trimmedSentence = (input.sentence || '').trim();
   if (trimmedSentence) {
     let sourceStableId: string | null = null;
@@ -279,31 +289,73 @@ export async function saveWordEntry(input: SaveWordInput): Promise<WordFlowEntry
       contextStore.index('entryStableId').getAll(stableId),
     )) as WordFlowContext[];
     const sameContext = existingContexts.find((c) => c.fingerprint === fingerprint);
+    const manualTrans =
+      input.sentenceTranslation !== undefined ? input.sentenceTranslation.trim() : undefined;
+
     if (sameContext) {
-      contextStore.put({
+      const nextTranslation =
+        manualTrans !== undefined
+          ? manualTrans
+          : String(sameContext.translation || sameContext.sentenceTranslation || '').trim();
+      savedContext = {
         ...sameContext,
         sentence: trimmedSentence,
+        translation: nextTranslation,
+        sentenceTranslation: nextTranslation,
         sourceStableId: sourceStableId ?? sameContext.sourceStableId ?? null,
         sourceTitle: input.bookTitle || sameContext.sourceTitle || '',
         updatedAt: now,
-      });
+      };
+      contextStore.put(savedContext);
+      contextNeedsTranslation = manualTrans === undefined && !nextTranslation;
     } else {
-      contextStore.put({
+      const initialTranslation = manualTrans || '';
+      savedContext = {
         stableId: createStableId('context'),
         entryStableId: stableId,
         sourceStableId,
         sentence: trimmedSentence,
+        translation: initialTranslation,
+        sentenceTranslation: initialTranslation,
         sourceTitle: input.bookTitle || '',
         sourceUrl: input.bookKey ? `readest://book/${encodeURIComponent(input.bookKey)}` : '',
         fingerprint,
         createdAt: now,
         updatedAt: now,
-      } satisfies WordFlowContext);
+      };
+      contextStore.put(savedContext);
+      contextNeedsTranslation = !initialTranslation;
     }
   }
 
   await txDone(tx);
-  return mergedEntry;
+  return { entry: mergedEntry, savedContext, contextNeedsTranslation };
+}
+
+export async function updateContextTranslation(
+  contextStableId: string,
+  expectedSentence: string,
+  translation: string,
+): Promise<WordFlowContext | null> {
+  const trimmed = translation.trim();
+  if (!contextStableId || !trimmed) return null;
+  const db = await openDb();
+  const tx = db.transaction('contexts', 'readwrite');
+  const store = tx.objectStore('contexts');
+  const existing = (await reqToPromise(store.get(contextStableId))) as WordFlowContext | undefined;
+  if (!existing || existing.sentence.trim() !== expectedSentence.trim()) {
+    await txDone(tx);
+    return null;
+  }
+  const updated: WordFlowContext = {
+    ...existing,
+    translation: trimmed,
+    sentenceTranslation: trimmed,
+    updatedAt: Date.now(),
+  };
+  store.put(updated);
+  await txDone(tx);
+  return updated;
 }
 
 export async function exportBackupV5(): Promise<WordFlowBackupV5> {

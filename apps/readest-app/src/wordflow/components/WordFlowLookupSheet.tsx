@@ -1,8 +1,9 @@
 'use client';
 
-import { Check, Loader2, Pencil, Volume2, X } from 'lucide-react';
+import { Check, Loader2, Pencil, Pin, Volume2, X } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
 import { lookupDictionary, normalizeDefinitionItems } from '../dictionary';
+import { cancelHoverLookupClose, scheduleHoverLookupClose } from '../highlighter';
 import { getContextsForEntry, getEntryByTerm } from '../storage';
 import { useWordFlowStore } from '../store';
 import {
@@ -44,7 +45,11 @@ const STATUS_BUTTONS: Array<{ status: WordFlowStatus; keyHint: string; colorClas
 export const WordFlowLookupSheet: React.FC = () => {
   const activeLookup = useWordFlowStore((s) => s.activeLookup);
   const settings = useWordFlowStore((s) => s.settings);
+  const entriesVersion = useWordFlowStore((s) => s.entriesVersion);
+  const isPinned = useWordFlowStore((s) => s.isLookupPinned);
   const closeLookup = useWordFlowStore((s) => s.closeLookup);
+  const setLookupPinned = useWordFlowStore((s) => s.setLookupPinned);
+  const setLookupHovered = useWordFlowStore((s) => s.setLookupHovered);
   const saveWord = useWordFlowStore((s) => s.saveWord);
 
   const [loading, setLoading] = useState(false);
@@ -52,6 +57,7 @@ export const WordFlowLookupSheet: React.FC = () => {
   const [dictResult, setDictResult] = useState<DictionaryLookupResult | null>(null);
   const [customDef, setCustomDef] = useState('');
   const [sentence, setSentence] = useState('');
+  const [sentenceTranslation, setSentenceTranslation] = useState('');
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState('');
@@ -64,6 +70,7 @@ export const WordFlowLookupSheet: React.FC = () => {
     setDictResult(null);
     setCustomDef('');
     setSentence(activeLookup.sentence || '');
+    setSentenceTranslation('');
     setEditing(false);
     setSavedNotice('');
 
@@ -73,10 +80,18 @@ export const WordFlowLookupSheet: React.FC = () => {
       if (existing) {
         setEntry(existing);
         setCustomDef(existing.customDefinition || '');
-        if (!activeLookup.sentence) {
-          const contexts = await getContextsForEntry(existing.stableId);
-          if (!cancelled && contexts[0]?.sentence) {
+        const contexts = await getContextsForEntry(existing.stableId);
+        if (!cancelled && contexts.length > 0) {
+          const matchedCtx = activeLookup.sentence
+            ? contexts.find((c) => c.sentence.trim() === activeLookup.sentence.trim())
+            : contexts[0];
+          if (!activeLookup.sentence && contexts[0]?.sentence) {
             setSentence(contexts[0].sentence);
+          }
+          if (matchedCtx) {
+            setSentenceTranslation(
+              String(matchedCtx.translation || matchedCtx.sentenceTranslation || '').trim(),
+            );
           }
         }
       }
@@ -91,6 +106,21 @@ export const WordFlowLookupSheet: React.FC = () => {
       cancelled = true;
     };
   }, [activeLookup, settings]);
+
+  // Refresh sentence translation when background translation completes
+  useEffect(() => {
+    if (!entry || !sentence.trim() || editing) return;
+    let cancelled = false;
+    void getContextsForEntry(entry.stableId).then((contexts) => {
+      if (cancelled) return;
+      const matched = contexts.find((c) => c.sentence.trim() === sentence.trim()) || contexts[0];
+      const trans = String(matched?.translation || matched?.sentenceTranslation || '').trim();
+      if (trans) setSentenceTranslation(trans);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [entriesVersion, entry, sentence, editing]);
 
   const handleSave = useCallback(
     async (targetStatus: WordFlowStatus) => {
@@ -174,189 +204,255 @@ export const WordFlowLookupSheet: React.FC = () => {
     }
   };
 
+  const isHoverPopover = Boolean(activeLookup.trigger === 'hover' && activeLookup.anchorRect);
+
+  const computePopoverStyle = (): React.CSSProperties | undefined => {
+    if (!isHoverPopover || !activeLookup.anchorRect) return undefined;
+    const { left, top, bottom } = activeLookup.anchorRect;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const cardWidth = Math.min(400, vw - 24);
+    const clampedLeft = Math.max(12, Math.min(left, vw - cardWidth - 12));
+    const spaceBelow = vh - bottom - 12;
+    const placeAbove = spaceBelow < 260 && top > spaceBelow;
+    return {
+      position: 'fixed',
+      left: `${clampedLeft}px`,
+      width: `${cardWidth}px`,
+      ...(placeAbove
+        ? { bottom: `${Math.max(12, vh - top + 8)}px`, maxHeight: `${Math.max(200, top - 24)}px` }
+        : {
+            top: `${Math.min(vh - 120, bottom + 8)}px`,
+            maxHeight: `${Math.max(200, spaceBelow)}px`,
+          }),
+    };
+  };
+
+  const cardBody = (
+    <div
+      style={computePopoverStyle()}
+      className={
+        isHoverPopover
+          ? 'bg-base-100 text-base-content border-base-300 z-50 overflow-y-auto rounded-xl border p-3.5 shadow-2xl'
+          : 'bg-base-100 text-base-content border-base-300 max-h-[82vh] w-full max-w-lg overflow-y-auto rounded-t-2xl border p-4 shadow-2xl sm:rounded-2xl'
+      }
+      onClick={(e) => e.stopPropagation()}
+      onMouseEnter={() => {
+        if (!isHoverPopover) return;
+        cancelHoverLookupClose();
+        setLookupHovered(true);
+      }}
+      onMouseLeave={() => {
+        if (!isHoverPopover) return;
+        setLookupHovered(false);
+        if (!isPinned && !editing) {
+          scheduleHoverLookupClose(200);
+        }
+      }}
+    >
+      {/* Header */}
+      <div className='flex items-start justify-between gap-2'>
+        <div className='min-w-0 flex-1'>
+          <div className='flex items-center gap-2'>
+            <h3 className='truncate text-lg font-bold'>{activeLookup.displayForm}</h3>
+            <button
+              type='button'
+              className='btn btn-ghost btn-xs btn-circle'
+              onClick={handleSpeak}
+              title='朗读'
+            >
+              <Volume2 size={15} />
+            </button>
+            <span className='badge badge-sm badge-outline'>{WF_STATUS_LABELS[currentStatus]}</span>
+          </div>
+          {phonetic && <div className='text-base-content/60 mt-0.5 text-xs'>{phonetic}</div>}
+        </div>
+        <div className='flex items-center gap-1'>
+          {isHoverPopover && (
+            <button
+              type='button'
+              className={`btn btn-ghost btn-xs btn-circle ${isPinned ? 'text-primary bg-primary/10' : ''}`}
+              onClick={() => setLookupPinned(!isPinned)}
+              title={isPinned ? '取消固定' : '固定浮层'}
+            >
+              <Pin size={14} />
+            </button>
+          )}
+          <button
+            type='button'
+            className='btn btn-ghost btn-xs btn-circle'
+            onClick={() => {
+              setEditing((v) => {
+                const next = !v;
+                if (next && isHoverPopover) setLookupPinned(true);
+                return next;
+              });
+            }}
+            title='编辑自定义释义与例句'
+          >
+            <Pencil size={15} />
+          </button>
+          <button
+            type='button'
+            className='btn btn-ghost btn-xs btn-circle'
+            onClick={closeLookup}
+            title='关闭'
+          >
+            <X size={16} />
+          </button>
+        </div>
+      </div>
+
+      {/* Status selector */}
+      <div className='mt-3 flex flex-wrap gap-1.5'>
+        {STATUS_BUTTONS.map(({ status, keyHint, colorClass }) => {
+          const active = currentStatus === status;
+          return (
+            <button
+              key={status}
+              type='button'
+              disabled={saving}
+              onClick={() => void handleSave(status)}
+              className={`flex-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition ${colorClass} ${
+                active ? 'ring-primary ring-2 ring-offset-1' : 'opacity-80 hover:opacity-100'
+              }`}
+            >
+              {WF_STATUS_LABELS[status]}
+              {keyHint ? <span className='ml-1 hidden opacity-60 sm:inline'>{keyHint}</span> : null}
+            </button>
+          );
+        })}
+      </div>
+
+      {savedNotice && (
+        <div className='text-success mt-2 flex items-center gap-1 text-xs'>
+          <Check size={13} />
+          <span>{savedNotice}</span>
+        </div>
+      )}
+
+      {/* Custom definition */}
+      {customDef && !editing && (
+        <div className='bg-primary/10 border-primary/20 mt-3 rounded-lg border p-2.5 text-sm'>
+          <div className='text-primary mb-0.5 text-[11px] font-semibold'>自定义释义</div>
+          <div className='whitespace-pre-wrap'>{customDef}</div>
+        </div>
+      )}
+
+      {/* Dictionary definitions */}
+      <div className='mt-3 space-y-2 text-sm'>
+        {loading && !translation && definitions.length === 0 ? (
+          <div className='text-base-content/60 flex items-center gap-2 py-3 text-xs'>
+            <Loader2 size={14} className='animate-spin' />
+            <span>正在查词...</span>
+          </div>
+        ) : (
+          <>
+            {translation && <div className='font-medium'>{translation}</div>}
+            {definitions.length > 0 && (
+              <div className='space-y-1.5 text-xs opacity-85'>
+                {definitions.map((item, idx) => (
+                  <div key={`${item.partOfSpeech || 'def'}-${idx}`}>
+                    {item.partOfSpeech && (
+                      <span className='text-primary mr-1.5 font-semibold italic'>
+                        {item.partOfSpeech}
+                      </span>
+                    )}
+                    {item.domain && (
+                      <span className='badge badge-ghost badge-xs mr-1.5'>{item.domain}</span>
+                    )}
+                    <span>{item.texts.join(' ; ')}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {!loading && !translation && definitions.length === 0 && !customDef && (
+              <div className='text-base-content/50 text-xs'>
+                暂未查询到释义，可点击右上角铅笔图标填写自定义释义。
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* Context sentence */}
+      {!editing && sentence && (
+        <div className='bg-base-200/70 mt-3 rounded-lg p-2.5 text-xs leading-relaxed'>
+          <div className='text-base-content/50 mb-1 text-[11px]'>当前例句</div>
+          <div>{sentence}</div>
+          {sentenceTranslation && (
+            <div className='text-base-content/75 mt-1.5 border-t border-base-300/60 pt-1.5'>
+              {sentenceTranslation}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Inline Editor */}
+      {editing && (
+        <div className='border-base-300 mt-3 space-y-2.5 border-t pt-3'>
+          <div>
+            <label className='mb-1 block text-xs font-medium'>自定义释义</label>
+            <textarea
+              rows={2}
+              value={customDef}
+              onChange={(e) => setCustomDef(e.target.value)}
+              placeholder='输入你自己的中文释义或助记...'
+              className='textarea textarea-bordered textarea-sm w-full'
+            />
+          </div>
+          <div>
+            <label className='mb-1 block text-xs font-medium'>例句</label>
+            <textarea
+              rows={3}
+              value={sentence}
+              onChange={(e) => setSentence(e.target.value)}
+              placeholder='当前书本例句...'
+              className='textarea textarea-bordered textarea-sm w-full'
+            />
+          </div>
+          <div className='flex justify-end gap-2'>
+            <button
+              type='button'
+              className='btn btn-ghost btn-xs'
+              onClick={() => setEditing(false)}
+            >
+              取消
+            </button>
+            <button
+              type='button'
+              disabled={saving}
+              className='btn btn-primary btn-xs'
+              onClick={() =>
+                void handleSave(
+                  currentStatus === WF_STATUS.UNSAVED_NEW ? WF_STATUS.LEARNING : currentStatus,
+                )
+              }
+            >
+              保存修改
+            </button>
+          </div>
+        </div>
+      )}
+
+      {dictResult?.provider && (
+        <div className='text-base-content/40 mt-3 text-right text-[10px]'>
+          词典来源：{dictResult.provider === 'nas_dict' ? 'NAS 词典' : '在线词典'}
+        </div>
+      )}
+    </div>
+  );
+
+  if (isHoverPopover) {
+    return cardBody;
+  }
+
   return (
     <div
       className='fixed inset-0 z-50 flex items-end justify-center bg-black/35 sm:items-center sm:p-4'
       onClick={closeLookup}
     >
-      <div
-        className='bg-base-100 text-base-content border-base-300 max-h-[82vh] w-full max-w-lg overflow-y-auto rounded-t-2xl border p-4 shadow-2xl sm:rounded-2xl'
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className='flex items-start justify-between gap-2'>
-          <div className='min-w-0 flex-1'>
-            <div className='flex items-center gap-2'>
-              <h3 className='truncate text-lg font-bold'>{activeLookup.displayForm}</h3>
-              <button
-                type='button'
-                className='btn btn-ghost btn-xs btn-circle'
-                onClick={handleSpeak}
-                title='朗读'
-              >
-                <Volume2 size={15} />
-              </button>
-              <span className='badge badge-sm badge-outline'>
-                {WF_STATUS_LABELS[currentStatus]}
-              </span>
-            </div>
-            {phonetic && <div className='text-base-content/60 mt-0.5 text-xs'>{phonetic}</div>}
-          </div>
-          <div className='flex items-center gap-1'>
-            <button
-              type='button'
-              className='btn btn-ghost btn-xs btn-circle'
-              onClick={() => setEditing((v) => !v)}
-              title='编辑自定义释义与例句'
-            >
-              <Pencil size={15} />
-            </button>
-            <button
-              type='button'
-              className='btn btn-ghost btn-xs btn-circle'
-              onClick={closeLookup}
-              title='关闭'
-            >
-              <X size={16} />
-            </button>
-          </div>
-        </div>
-
-        {/* Status selector */}
-        <div className='mt-3 flex flex-wrap gap-1.5'>
-          {STATUS_BUTTONS.map(({ status, keyHint, colorClass }) => {
-            const active = currentStatus === status;
-            return (
-              <button
-                key={status}
-                type='button'
-                disabled={saving}
-                onClick={() => void handleSave(status)}
-                className={`flex-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition ${colorClass} ${
-                  active ? 'ring-primary ring-2 ring-offset-1' : 'opacity-80 hover:opacity-100'
-                }`}
-              >
-                {WF_STATUS_LABELS[status]}
-                {keyHint ? (
-                  <span className='ml-1 hidden opacity-60 sm:inline'>{keyHint}</span>
-                ) : null}
-              </button>
-            );
-          })}
-        </div>
-
-        {savedNotice && (
-          <div className='text-success mt-2 flex items-center gap-1 text-xs'>
-            <Check size={13} />
-            <span>{savedNotice}</span>
-          </div>
-        )}
-
-        {/* Custom definition */}
-        {customDef && !editing && (
-          <div className='bg-primary/10 border-primary/20 mt-3 rounded-lg border p-2.5 text-sm'>
-            <div className='text-primary mb-0.5 text-[11px] font-semibold'>自定义释义</div>
-            <div className='whitespace-pre-wrap'>{customDef}</div>
-          </div>
-        )}
-
-        {/* Dictionary definitions */}
-        <div className='mt-3 space-y-2 text-sm'>
-          {loading && !translation && definitions.length === 0 ? (
-            <div className='text-base-content/60 flex items-center gap-2 py-3 text-xs'>
-              <Loader2 size={14} className='animate-spin' />
-              <span>正在查词...</span>
-            </div>
-          ) : (
-            <>
-              {translation && <div className='font-medium'>{translation}</div>}
-              {definitions.length > 0 && (
-                <div className='space-y-1.5 text-xs opacity-85'>
-                  {definitions.map((item, idx) => (
-                    <div key={`${item.partOfSpeech || 'def'}-${idx}`}>
-                      {item.partOfSpeech && (
-                        <span className='text-primary mr-1.5 font-semibold italic'>
-                          {item.partOfSpeech}
-                        </span>
-                      )}
-                      {item.domain && (
-                        <span className='badge badge-ghost badge-xs mr-1.5'>{item.domain}</span>
-                      )}
-                      <span>{item.texts.join(' ; ')}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {!loading && !translation && definitions.length === 0 && !customDef && (
-                <div className='text-base-content/50 text-xs'>
-                  暂未查询到释义，可点击右上角铅笔图标填写自定义释义。
-                </div>
-              )}
-            </>
-          )}
-        </div>
-
-        {/* Context sentence */}
-        {!editing && sentence && (
-          <div className='bg-base-200/70 mt-3 rounded-lg p-2.5 text-xs leading-relaxed'>
-            <div className='text-base-content/50 mb-1 text-[11px]'>当前例句</div>
-            <div>{sentence}</div>
-          </div>
-        )}
-
-        {/* Inline Editor */}
-        {editing && (
-          <div className='border-base-300 mt-3 space-y-2.5 border-t pt-3'>
-            <div>
-              <label className='mb-1 block text-xs font-medium'>自定义释义</label>
-              <textarea
-                rows={2}
-                value={customDef}
-                onChange={(e) => setCustomDef(e.target.value)}
-                placeholder='输入你自己的中文释义或助记...'
-                className='textarea textarea-bordered textarea-sm w-full'
-              />
-            </div>
-            <div>
-              <label className='mb-1 block text-xs font-medium'>例句</label>
-              <textarea
-                rows={3}
-                value={sentence}
-                onChange={(e) => setSentence(e.target.value)}
-                placeholder='当前书本例句...'
-                className='textarea textarea-bordered textarea-sm w-full'
-              />
-            </div>
-            <div className='flex justify-end gap-2'>
-              <button
-                type='button'
-                className='btn btn-ghost btn-xs'
-                onClick={() => setEditing(false)}
-              >
-                取消
-              </button>
-              <button
-                type='button'
-                disabled={saving}
-                className='btn btn-primary btn-xs'
-                onClick={() =>
-                  void handleSave(
-                    currentStatus === WF_STATUS.UNSAVED_NEW ? WF_STATUS.LEARNING : currentStatus,
-                  )
-                }
-              >
-                保存修改
-              </button>
-            </div>
-          </div>
-        )}
-
-        {dictResult?.provider && (
-          <div className='text-base-content/40 mt-3 text-right text-[10px]'>
-            词典来源：{dictResult.provider === 'nas_dict' ? 'NAS 词典' : '在线词典'}
-          </div>
-        )}
-      </div>
+      {cardBody}
     </div>
   );
 };

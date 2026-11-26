@@ -116,6 +116,9 @@ jobs:
         env:
           NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
           NODE_OPTIONS: '--max-old-space-size=8192'
+          ANDROID_KEY_BASE64: ${{ secrets.ANDROID_KEY_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           cd apps/readest-app
           rm -rf src-tauri/gen/android
@@ -124,19 +127,29 @@ jobs:
           git checkout -- .
           echo "NEXT_PUBLIC_APP_PLATFORM=tauri" > .env.local
 
-          # Generate an ad-hoc release keystore so forks without secrets can produce installable APKs
-          keytool -genkeypair -v \
-            -keystore "$RUNNER_TEMP/wordflow-readest.jks" \
-            -alias wordflow \
-            -keyalg RSA -keysize 2048 -validity 3650 \
-            -storepass wordflow123 -keypass wordflow123 \
-            -dname "CN=WordFlow Readest, OU=Dev, O=WordFlow, L=Local, ST=Local, C=US"
+          if [ -n "$ANDROID_KEY_BASE64" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "Using persistent Android signing keystore from GitHub Secrets"
+            printf '%s' "$ANDROID_KEY_BASE64" | tr -d '\r\n ' | base64 -d > "$RUNNER_TEMP/wordflow-readest.jks"
+            cat > src-tauri/gen/android/keystore.properties <<EOF
+          keyAlias=$ANDROID_KEY_ALIAS
+          password=$ANDROID_KEY_PASSWORD
+          storeFile=$RUNNER_TEMP/wordflow-readest.jks
+          EOF
+          else
+            echo "::warning::ANDROID_KEY_* secrets not configured, falling back to ephemeral keystore (updates will require reinstall)"
+            keytool -genkeypair -v \
+              -keystore "$RUNNER_TEMP/wordflow-readest.jks" \
+              -alias wordflow \
+              -keyalg RSA -keysize 2048 -validity 3650 \
+              -storepass wordflow123 -keypass wordflow123 \
+              -dname "CN=WordFlow Readest, OU=Dev, O=WordFlow, L=Local, ST=Local, C=US"
 
-          cat > src-tauri/gen/android/keystore.properties <<EOF
+            cat > src-tauri/gen/android/keystore.properties <<EOF
           keyAlias=wordflow
           password=wordflow123
           storeFile=$RUNNER_TEMP/wordflow-readest.jks
           EOF
+          fi
 
           pnpm tauri android build --apk --target aarch64
 

@@ -4,6 +4,7 @@ import {
   Cloud,
   Download,
   HardDrive,
+  Languages,
   Layers,
   Loader2,
   RefreshCw,
@@ -14,6 +15,7 @@ import {
 import React, { useRef, useState } from 'react';
 import { extractAnkiConfig, testAnkiConnection } from '../ankiSync';
 import { testNasDictionaryConnection } from '../dictionary';
+import { testSentenceTranslation } from '../sentenceTranslation';
 import { useWordFlowStore } from '../store';
 import { testWebDavConnection } from '../webdavSync';
 
@@ -43,6 +45,8 @@ export const WordFlowSettingsDialog: React.FC = () => {
   const [ankiStatus, setAnkiStatus] = useState('');
   const [testingAnki, setTestingAnki] = useState(false);
   const [showAnkiAuth, setShowAnkiAuth] = useState(false);
+  const [transStatus, setTransStatus] = useState('');
+  const [testingTrans, setTestingTrans] = useState(false);
   const [nasStatus, setNasStatus] = useState('');
   const [testingNas, setTestingNas] = useState(false);
   const [localMsg, setLocalMsg] = useState('');
@@ -154,6 +158,17 @@ export const WordFlowSettingsDialog: React.FC = () => {
     }
   };
 
+  const handleTestTranslation = async () => {
+    setTestingTrans(true);
+    setTransStatus('');
+    try {
+      const res = await testSentenceTranslation(settings);
+      setTransStatus(res.message);
+    } finally {
+      setTestingTrans(false);
+    }
+  };
+
   const handleTestNas = async () => {
     setTestingNas(true);
     setNasStatus('');
@@ -207,6 +222,15 @@ export const WordFlowSettingsDialog: React.FC = () => {
                 className='toggle toggle-sm'
                 checked={settings.highlightNewWords}
                 onChange={(e) => updateSettings({ highlightNewWords: e.target.checked })}
+              />
+            </label>
+            <label className='flex cursor-pointer items-center justify-between'>
+              <span className='text-xs opacity-80'>桌面端鼠标悬浮自动查词（无需点击）</span>
+              <input
+                type='checkbox'
+                className='toggle toggle-sm'
+                checked={settings.hoverLookupEnabled}
+                onChange={(e) => updateSettings({ hoverLookupEnabled: e.target.checked })}
               />
             </label>
           </div>
@@ -496,6 +520,78 @@ export const WordFlowSettingsDialog: React.FC = () => {
                     </button>
                   </div>
                 )}
+              </div>
+            )}
+          </div>
+
+          {/* Sentence Auto Translation */}
+          <div className='border-base-300 space-y-2 border-t pt-3'>
+            <div className='flex items-center justify-between'>
+              <span className='flex items-center gap-1.5 text-xs font-semibold'>
+                <Languages size={14} />
+                例句自动翻译（仅保存新例句时触发）
+              </span>
+              <input
+                type='checkbox'
+                className='toggle toggle-xs'
+                checked={settings.sentenceTranslationEnabled}
+                onChange={(e) => updateSettings({ sentenceTranslationEnabled: e.target.checked })}
+              />
+            </div>
+            {settings.sentenceTranslationEnabled && (
+              <div className='space-y-2'>
+                <select
+                  value={settings.sentenceTranslationProvider}
+                  onChange={(e) =>
+                    updateSettings({
+                      sentenceTranslationProvider: e.target.value as 'google' | 'ai',
+                    })
+                  }
+                  className='select select-bordered select-xs w-full'
+                >
+                  <option value='google'>Google 翻译（免配置）</option>
+                  <option value='ai'>AI 翻译（OpenAI 兼容接口）</option>
+                </select>
+                {settings.sentenceTranslationProvider === 'ai' && (
+                  <div className='space-y-1.5'>
+                    <input
+                      type='url'
+                      value={settings.aiTranslationUrl}
+                      onChange={(e) => updateSettings({ aiTranslationUrl: e.target.value })}
+                      placeholder='Base URL，例如 https://api.openai.com/v1'
+                      className='input input-bordered input-xs w-full'
+                    />
+                    <div className='flex gap-2'>
+                      <input
+                        type='password'
+                        value={settings.aiTranslationApiKey}
+                        onChange={(e) => updateSettings({ aiTranslationApiKey: e.target.value })}
+                        placeholder='API Key'
+                        className='input input-bordered input-xs flex-1'
+                      />
+                      <input
+                        type='text'
+                        value={settings.aiTranslationModel}
+                        onChange={(e) => updateSettings({ aiTranslationModel: e.target.value })}
+                        placeholder='gpt-4o-mini'
+                        className='input input-bordered input-xs w-28'
+                      />
+                    </div>
+                  </div>
+                )}
+                <div className='flex items-center justify-between gap-2'>
+                  <button
+                    type='button'
+                    disabled={testingTrans}
+                    className='btn btn-outline btn-xs'
+                    onClick={() => void handleTestTranslation()}
+                  >
+                    {testingTrans ? '测试中...' : '测试例句翻译'}
+                  </button>
+                  {transStatus && (
+                    <span className='truncate text-xs opacity-75'>{transStatus}</span>
+                  )}
+                </div>
               </div>
             )}
           </div>
