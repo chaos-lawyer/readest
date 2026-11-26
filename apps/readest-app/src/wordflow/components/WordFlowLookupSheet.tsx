@@ -1,0 +1,358 @@
+'use client';
+
+import { Check, Loader2, Pencil, Volume2, X } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { lookupDictionary } from '../dictionary';
+import { getContextsForEntry, getEntryByTerm } from '../storage';
+import { useWordFlowStore } from '../store';
+import {
+  WF_STATUS,
+  WF_STATUS_LABELS,
+  type DictionaryLookupResult,
+  type WordFlowEntry,
+  type WordFlowStatus,
+} from '../types';
+
+const STATUS_BUTTONS: Array<{ status: WordFlowStatus; keyHint: string; colorClass: string }> = [
+  {
+    status: WF_STATUS.LEARNING,
+    keyHint: '1',
+    colorClass: 'bg-yellow-500/20 text-yellow-700 dark:text-yellow-300 border-yellow-500/40',
+  },
+  {
+    status: WF_STATUS.RECOGNIZED,
+    keyHint: '2',
+    colorClass: 'bg-orange-500/20 text-orange-700 dark:text-orange-300 border-orange-500/40',
+  },
+  {
+    status: WF_STATUS.FAMILIAR,
+    keyHint: '3',
+    colorClass: 'bg-green-500/20 text-green-700 dark:text-green-300 border-green-500/40',
+  },
+  {
+    status: WF_STATUS.KNOWN,
+    keyHint: '4',
+    colorClass: 'bg-slate-500/20 text-slate-700 dark:text-slate-300 border-slate-500/40',
+  },
+  {
+    status: WF_STATUS.IGNORED,
+    keyHint: '',
+    colorClass: 'bg-base-200 text-base-content/70 border-base-300',
+  },
+];
+
+export const WordFlowLookupSheet: React.FC = () => {
+  const activeLookup = useWordFlowStore((s) => s.activeLookup);
+  const settings = useWordFlowStore((s) => s.settings);
+  const closeLookup = useWordFlowStore((s) => s.closeLookup);
+  const saveWord = useWordFlowStore((s) => s.saveWord);
+
+  const [loading, setLoading] = useState(false);
+  const [entry, setEntry] = useState<WordFlowEntry | null>(null);
+  const [dictResult, setDictResult] = useState<DictionaryLookupResult | null>(null);
+  const [customDef, setCustomDef] = useState('');
+  const [sentence, setSentence] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [savedNotice, setSavedNotice] = useState('');
+
+  useEffect(() => {
+    if (!activeLookup) return;
+    let cancelled = false;
+    setLoading(true);
+    setEntry(null);
+    setDictResult(null);
+    setCustomDef('');
+    setSentence(activeLookup.sentence || '');
+    setEditing(false);
+    setSavedNotice('');
+
+    (async () => {
+      const existing = await getEntryByTerm(activeLookup.term);
+      if (cancelled) return;
+      if (existing) {
+        setEntry(existing);
+        setCustomDef(existing.customDefinition || '');
+        if (!activeLookup.sentence) {
+          const contexts = await getContextsForEntry(existing.stableId);
+          if (!cancelled && contexts[0]?.sentence) {
+            setSentence(contexts[0].sentence);
+          }
+        }
+      }
+
+      const result = await lookupDictionary(activeLookup.term, settings);
+      if (cancelled) return;
+      setDictResult(result);
+      setLoading(false);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeLookup, settings]);
+
+  const handleSave = useCallback(
+    async (targetStatus: WordFlowStatus) => {
+      if (!activeLookup || saving) return;
+      setSaving(true);
+      try {
+        const updated = await saveWord({
+          term: activeLookup.term,
+          displayForm: activeLookup.displayForm,
+          status: targetStatus,
+          customDefinition: customDef,
+          dictionary: dictResult,
+          sentence,
+          bookTitle: activeLookup.bookTitle,
+          bookKey: activeLookup.bookKey,
+        });
+        setEntry(updated);
+        setEditing(false);
+        setSavedNotice(`已标记为「${WF_STATUS_LABELS[targetStatus]}」`);
+      } finally {
+        setSaving(false);
+      }
+    },
+    [activeLookup, customDef, dictResult, saveWord, saving, sentence],
+  );
+
+  // Desktop keyboard shortcuts: 1-4 for status, Escape to close
+  useEffect(() => {
+    if (!activeLookup) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') {
+        if (e.key === 'Escape') setEditing(false);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeLookup();
+      } else if (e.key === '1') {
+        e.preventDefault();
+        void handleSave(WF_STATUS.LEARNING);
+      } else if (e.key === '2') {
+        e.preventDefault();
+        void handleSave(WF_STATUS.RECOGNIZED);
+      } else if (e.key === '3') {
+        e.preventDefault();
+        void handleSave(WF_STATUS.FAMILIAR);
+      } else if (e.key === '4') {
+        e.preventDefault();
+        void handleSave(WF_STATUS.KNOWN);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeLookup, closeLookup, handleSave]);
+
+  if (!activeLookup) return null;
+
+  const currentStatus: WordFlowStatus = entry?.status ?? WF_STATUS.UNSAVED_NEW;
+  const translation = dictResult?.translation || entry?.translation || '';
+  const definitions = dictResult?.definitions?.length
+    ? dictResult.definitions
+    : entry?.definitions || [];
+  const phonetic =
+    dictResult?.phonetics?.us ||
+    dictResult?.phonetics?.uk ||
+    entry?.phonetics?.us ||
+    entry?.phonetics?.uk ||
+    '';
+
+  const handleSpeak = () => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(activeLookup.displayForm || activeLookup.term);
+      utter.lang = 'en-US';
+      window.speechSynthesis.speak(utter);
+    } catch {
+      // Ignore speech synthesis errors on unsupported WebViews
+    }
+  };
+
+  return (
+    <div
+      className='fixed inset-0 z-50 flex items-end justify-center bg-black/35 sm:items-center sm:p-4'
+      onClick={closeLookup}
+    >
+      <div
+        className='bg-base-100 text-base-content border-base-300 max-h-[82vh] w-full max-w-lg overflow-y-auto rounded-t-2xl border p-4 shadow-2xl sm:rounded-2xl'
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className='flex items-start justify-between gap-2'>
+          <div className='min-w-0 flex-1'>
+            <div className='flex items-center gap-2'>
+              <h3 className='truncate text-lg font-bold'>{activeLookup.displayForm}</h3>
+              <button
+                type='button'
+                className='btn btn-ghost btn-xs btn-circle'
+                onClick={handleSpeak}
+                title='朗读'
+              >
+                <Volume2 size={15} />
+              </button>
+              <span className='badge badge-sm badge-outline'>
+                {WF_STATUS_LABELS[currentStatus]}
+              </span>
+            </div>
+            {phonetic && <div className='text-base-content/60 mt-0.5 text-xs'>{phonetic}</div>}
+          </div>
+          <div className='flex items-center gap-1'>
+            <button
+              type='button'
+              className='btn btn-ghost btn-xs btn-circle'
+              onClick={() => setEditing((v) => !v)}
+              title='编辑自定义释义与例句'
+            >
+              <Pencil size={15} />
+            </button>
+            <button
+              type='button'
+              className='btn btn-ghost btn-xs btn-circle'
+              onClick={closeLookup}
+              title='关闭'
+            >
+              <X size={16} />
+            </button>
+          </div>
+        </div>
+
+        {/* Status selector */}
+        <div className='mt-3 flex flex-wrap gap-1.5'>
+          {STATUS_BUTTONS.map(({ status, keyHint, colorClass }) => {
+            const active = currentStatus === status;
+            return (
+              <button
+                key={status}
+                type='button'
+                disabled={saving}
+                onClick={() => void handleSave(status)}
+                className={`flex-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition ${colorClass} ${
+                  active ? 'ring-primary ring-2 ring-offset-1' : 'opacity-80 hover:opacity-100'
+                }`}
+              >
+                {WF_STATUS_LABELS[status]}
+                {keyHint ? (
+                  <span className='ml-1 hidden opacity-60 sm:inline'>{keyHint}</span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+
+        {savedNotice && (
+          <div className='text-success mt-2 flex items-center gap-1 text-xs'>
+            <Check size={13} />
+            <span>{savedNotice}</span>
+          </div>
+        )}
+
+        {/* Custom definition */}
+        {customDef && !editing && (
+          <div className='bg-primary/10 border-primary/20 mt-3 rounded-lg border p-2.5 text-sm'>
+            <div className='text-primary mb-0.5 text-[11px] font-semibold'>自定义释义</div>
+            <div className='whitespace-pre-wrap'>{customDef}</div>
+          </div>
+        )}
+
+        {/* Dictionary definitions */}
+        <div className='mt-3 space-y-2 text-sm'>
+          {loading && !translation && definitions.length === 0 ? (
+            <div className='text-base-content/60 flex items-center gap-2 py-3 text-xs'>
+              <Loader2 size={14} className='animate-spin' />
+              <span>正在查词...</span>
+            </div>
+          ) : (
+            <>
+              {translation && <div className='font-medium'>{translation}</div>}
+              {definitions.length > 0 && (
+                <div className='space-y-1.5 text-xs opacity-85'>
+                  {definitions.map((item, idx) => (
+                    <div key={`${item.partOfSpeech || 'def'}-${idx}`}>
+                      {item.partOfSpeech && (
+                        <span className='text-primary mr-1.5 font-semibold italic'>
+                          {item.partOfSpeech}
+                        </span>
+                      )}
+                      <span>{item.definitions.join(' ; ')}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {!loading && !translation && definitions.length === 0 && !customDef && (
+                <div className='text-base-content/50 text-xs'>
+                  暂未查询到释义，可点击右上角铅笔图标填写自定义释义。
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Context sentence */}
+        {!editing && sentence && (
+          <div className='bg-base-200/70 mt-3 rounded-lg p-2.5 text-xs leading-relaxed'>
+            <div className='text-base-content/50 mb-1 text-[11px]'>当前例句</div>
+            <div>{sentence}</div>
+          </div>
+        )}
+
+        {/* Inline Editor */}
+        {editing && (
+          <div className='border-base-300 mt-3 space-y-2.5 border-t pt-3'>
+            <div>
+              <label className='mb-1 block text-xs font-medium'>自定义释义</label>
+              <textarea
+                rows={2}
+                value={customDef}
+                onChange={(e) => setCustomDef(e.target.value)}
+                placeholder='输入你自己的中文释义或助记...'
+                className='textarea textarea-bordered textarea-sm w-full'
+              />
+            </div>
+            <div>
+              <label className='mb-1 block text-xs font-medium'>例句</label>
+              <textarea
+                rows={3}
+                value={sentence}
+                onChange={(e) => setSentence(e.target.value)}
+                placeholder='当前书本例句...'
+                className='textarea textarea-bordered textarea-sm w-full'
+              />
+            </div>
+            <div className='flex justify-end gap-2'>
+              <button
+                type='button'
+                className='btn btn-ghost btn-xs'
+                onClick={() => setEditing(false)}
+              >
+                取消
+              </button>
+              <button
+                type='button'
+                disabled={saving}
+                className='btn btn-primary btn-xs'
+                onClick={() =>
+                  void handleSave(
+                    currentStatus === WF_STATUS.UNSAVED_NEW ? WF_STATUS.LEARNING : currentStatus,
+                  )
+                }
+              >
+                保存修改
+              </button>
+            </div>
+          </div>
+        )}
+
+        {dictResult?.provider && (
+          <div className='text-base-content/40 mt-3 text-right text-[10px]'>
+            词典来源：{dictResult.provider === 'nas_dict' ? 'NAS 词典' : '在线词典'}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

@@ -72,6 +72,7 @@ import { mountAdditionalFonts, mountCustomFont } from '@/styles/fonts';
 import { mountWhiteTransparencyFilter } from '@/utils/imageBackground';
 import { layoutWarichu, relayoutWarichu } from '@/utils/warichu';
 import { refreshSectionGlosses, whenSelectionClears } from '@/app/reader/utils/wordlensSection';
+import { attachWordFlowToDocument } from '@/wordflow/highlighter';
 import { useVocabularyStore } from '@/store/vocabularyStore';
 import { vocabularyLang } from '@/services/vocabulary/entry';
 import { initVocabularySync } from '@/services/vocabulary/vocabularySync';
@@ -725,6 +726,11 @@ const FoliateViewer: React.FC<{
       if (isDialogueHighlightActive(viewSettings)) {
         manageDialogueHighlight(detail.doc, viewSettings);
       }
+
+      attachWordFlowToDocument(detail.doc, {
+        bookKey,
+        bookTitle: bookData.book?.title || '',
+      });
 
       setTimeout(() => {
         const sectionIndex = detail.index;
