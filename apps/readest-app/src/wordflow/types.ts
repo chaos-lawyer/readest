@@ -106,30 +106,12 @@ export interface WordFlowSettings {
   highlightNewWords: boolean;
   hoverLookupEnabled: boolean;
   hoverDelayMs: number;
-  nasDictEnabled: boolean;
-  nasDictUrl: string;
-  nasDictToken: string;
-  gdriveClientId: string;
-  gdriveAccessToken: string;
-  gdriveEmail: string;
-  gdriveLastSync: string | null;
-  webdavUrl: string;
-  webdavUsername: string;
-  webdavPassword: string;
-  webdavLastSync: string | null;
-  ankiConnectUrl: string;
-  ankiDeckName: string;
-  ankiBasicAuthUser: string;
-  ankiBasicAuthPass: string;
-  ankiApiKey: string;
-  ankiAutoSyncEnabled: boolean;
-  ankiAutoWebSync: boolean;
-  ankiLastSync: string | null;
-  sentenceTranslationEnabled: boolean;
-  sentenceTranslationProvider: 'google' | 'ai';
-  aiTranslationUrl: string;
-  aiTranslationApiKey: string;
-  aiTranslationModel: string;
+  syncServerEnabled: boolean;
+  syncServerUrl: string;
+  syncServerApiToken: string;
+  syncServerBasicAuthUser: string;
+  syncServerBasicAuthPass: string;
+  syncServerLastSync: string | null;
 }
 
 export const DEFAULT_WORDFLOW_SETTINGS: WordFlowSettings = {
@@ -137,30 +119,12 @@ export const DEFAULT_WORDFLOW_SETTINGS: WordFlowSettings = {
   highlightNewWords: true,
   hoverLookupEnabled: true,
   hoverDelayMs: 260,
-  nasDictEnabled: false,
-  nasDictUrl: '',
-  nasDictToken: '',
-  gdriveClientId: '',
-  gdriveAccessToken: '',
-  gdriveEmail: '',
-  gdriveLastSync: null,
-  webdavUrl: '',
-  webdavUsername: '',
-  webdavPassword: '',
-  webdavLastSync: null,
-  ankiConnectUrl: 'http://127.0.0.1:8765',
-  ankiDeckName: 'WordFlow',
-  ankiBasicAuthUser: '',
-  ankiBasicAuthPass: '',
-  ankiApiKey: '',
-  ankiAutoSyncEnabled: false,
-  ankiAutoWebSync: true,
-  ankiLastSync: null,
-  sentenceTranslationEnabled: true,
-  sentenceTranslationProvider: 'google',
-  aiTranslationUrl: '',
-  aiTranslationApiKey: '',
-  aiTranslationModel: 'gpt-4o-mini',
+  syncServerEnabled: false,
+  syncServerUrl: '',
+  syncServerApiToken: '',
+  syncServerBasicAuthUser: '',
+  syncServerBasicAuthPass: '',
+  syncServerLastSync: null,
 };
 
 export interface DictionaryLookupResult {

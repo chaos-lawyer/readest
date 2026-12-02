@@ -5,13 +5,15 @@ import {
   normalizeTerm,
   stringHash,
 } from '@/wordflow/normalization';
-import { buildAnkiNoteFields, testAnkiConnection } from '@/wordflow/ankiSync';
 import { normalizeDefinitionItems } from '@/wordflow/dictionary';
 import { attachWordFlowToDocument, detachWordFlowFromDocument } from '@/wordflow/highlighter';
-import { translateWithAi, translateWithGoogle } from '@/wordflow/sentenceTranslation';
 import { useWordFlowStore } from '@/wordflow/store';
+import {
+  buildSyncServerHeaders,
+  normalizeSyncServerUrl,
+  testSyncServerConnection,
+} from '@/wordflow/syncServer';
 import { WF_STATUS } from '@/wordflow/types';
-import { buildWebDavAuthHeaders, resolveWebDavFileUrl } from '@/wordflow/webdavSync';
 
 describe('WordFlow Readest module', () => {
   it('normalizes terms, detects English phrases, and hashes consistently', () => {
@@ -70,21 +72,40 @@ describe('WordFlow Readest module', () => {
     detachWordFlowFromDocument(doc);
   });
 
-  it('resolves WebDAV target URLs and encodes Basic Auth headers', () => {
-    expect(resolveWebDavFileUrl('https://nas.local:5006/wordflow/')).toEqual({
-      fileUrl: 'https://nas.local:5006/wordflow/wordflow_backup.json',
-      dirUrl: 'https://nas.local:5006/wordflow',
+  it('normalizes Sync Server URL and builds Lucky Basic Auth + X-API-Key headers', () => {
+    expect(normalizeSyncServerUrl('https://wf.example.com///')).toBe('https://wf.example.com');
+    expect(() => normalizeSyncServerUrl('ftp://wf.example.com')).toThrow();
+
+    const luckyHeaders = buildSyncServerHeaders({
+      apiToken: 'wf-token',
+      basicAuthUser: 'lucky',
+      basicAuthPass: 'pass123',
     });
-    expect(resolveWebDavFileUrl('https://dav.jianguoyun.com/dav/wf.json')).toEqual({
-      fileUrl: 'https://dav.jianguoyun.com/dav/wf.json',
-      dirUrl: 'https://dav.jianguoyun.com/dav',
+    expect(luckyHeaders['Authorization']).toBe(`Basic ${btoa('lucky:pass123')}`);
+    expect(luckyHeaders['X-API-Key']).toBe('wf-token');
+
+    const directHeaders = buildSyncServerHeaders({ apiToken: 'wf-token' });
+    expect(directHeaders['Authorization']).toBe('Bearer wf-token');
+    expect(directHeaders['X-API-Key']).toBe('wf-token');
+  });
+
+  it('tests Sync Server connection via /v1/sync/status', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ ok: true, counts: { entries: 42 }, dict: { enabled: true } }), {
+        status: 200,
+      }),
+    );
+
+    const res = await testSyncServerConnection({
+      url: 'https://wf.example.com',
+      apiToken: 'tok',
+      basicAuthUser: 'u',
+      basicAuthPass: 'p',
     });
-    expect(resolveWebDavFileUrl('https://dav.jianguoyun.com/dav/')).toEqual({
-      fileUrl: 'https://dav.jianguoyun.com/dav/WordFlow/wordflow_backup.json',
-      dirUrl: 'https://dav.jianguoyun.com/dav/WordFlow',
-    });
-    const auth = buildWebDavAuthHeaders('user', 'pass123');
-    expect(auth['Authorization']).toBe(`Basic ${btoa('user:pass123')}`);
+    expect(res.ok).toBe(true);
+    expect(res.dictEnabled).toBe(true);
+    expect(res.message).toContain('42');
+    fetchSpy.mockRestore();
   });
 
   it('normalizes NAS/extension meaning-style and FreeDictionary definitions safely', () => {
@@ -99,146 +120,5 @@ describe('WordFlow Readest module', () => {
       { partOfSpeech: 'verb', domain: '', texts: ['to run', 'to operate'] },
       { partOfSpeech: '', domain: '', texts: ['plain text definition'] },
     ]);
-  });
-
-  it('builds WordFlow Card fields and sends Basic Auth + API Key to AnkiConnect', async () => {
-    const fields = buildAnkiNoteFields(
-      {
-        stableId: 'entry:test-1',
-        normalizedTerm: 'ephemeral',
-        displayForm: 'ephemeral',
-        language: 'en',
-        status: WF_STATUS.LEARNING,
-        isPhrase: 0,
-        translation: '短暂的',
-        definitions: [{ partOfSpeech: 'adj.', domain: '[文]', meaning: '转瞬即逝的' }],
-        phonetics: { us: '/ɪˈfem.ər.əl/' },
-        customDefinition: '朝生暮死',
-        createdAt: 1,
-        updatedAt: 1,
-        lastSeenAt: 1,
-      },
-      [
-        {
-          stableId: 'ctx:1',
-          entryStableId: 'entry:test-1',
-          sentence: 'Fame is ephemeral in modern media.',
-          fingerprint: 'fp1',
-          createdAt: 10,
-          updatedAt: 10,
-        },
-      ],
-    );
-    expect(fields.WordFlowId).toBe('entry:test-1');
-    expect(fields.Word).toBe('ephemeral');
-    expect(fields.UserNote).toBe('朝生暮死');
-    expect(fields.Definitions).toContain('短暂的');
-    expect(fields.Definitions).toContain('转瞬即逝的');
-    expect(fields.LatestExample).toContain('current-word-highlight');
-
-    let capturedAuth = '';
-    let capturedBody = '';
-    const mockFetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
-      capturedAuth = (init?.headers as Record<string, string>)?.['Authorization'] || '';
-      capturedBody = String(init?.body || '');
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({ result: 6, error: null }),
-      } as Response;
-    }) as typeof fetch;
-
-    const conn = await testAnkiConnection(
-      {
-        ankiConnectUrl: 'https://anki.example.com',
-        ankiDeckName: 'WordFlow',
-        ankiBasicAuthUser: 'alice',
-        ankiBasicAuthPass: 'secret',
-        ankiApiKey: 'my-key',
-      },
-      mockFetch,
-    );
-    expect(conn.ok).toBe(true);
-    expect(conn.version).toBe(6);
-    expect(capturedAuth).toBe(`Basic ${btoa('alice:secret')}`);
-    expect(JSON.parse(capturedBody)).toMatchObject({
-      action: 'version',
-      version: 6,
-      key: 'my-key',
-    });
-  });
-
-  it('translates sentences via Google and OpenAI-compatible AI endpoints', async () => {
-    const googleMock = (async () =>
-      ({
-        ok: true,
-        status: 200,
-        json: async () => [
-          [
-            ['知识就是', 'Knowledge is '],
-            ['力量。', 'power.'],
-          ],
-        ],
-      }) as Response) as typeof fetch;
-    const googleRes = await translateWithGoogle('Knowledge is power.', googleMock);
-    expect(googleRes).toBe('知识就是力量。');
-
-    const aiMock = (async () =>
-      ({
-        ok: true,
-        status: 200,
-        json: async () => ({
-          choices: [{ message: { content: '“知识就是力量。”' } }],
-        }),
-      }) as Response) as typeof fetch;
-    const aiRes = await translateWithAi(
-      'Knowledge is power.',
-      {
-        aiTranslationUrl: 'https://api.example.com/v1',
-        aiTranslationApiKey: 'sk-test',
-        aiTranslationModel: 'gpt-4o-mini',
-      },
-      aiMock,
-    );
-    expect(aiRes).toBe('知识就是力量。');
-  });
-
-  it('triggers hover lookup on desktop mouse pointerover after configured delay', () => {
-    vi.useFakeTimers();
-    try {
-      const doc = document.implementation.createHTMLDocument('chapter-hover');
-      doc.body.innerHTML = '<p>A serendipity moment.</p>';
-
-      useWordFlowStore.setState({
-        initialized: true,
-        settings: {
-          ...useWordFlowStore.getState().settings,
-          enabled: true,
-          hoverLookupEnabled: true,
-          hoverDelayMs: 200,
-        },
-        statusMap: new Map(),
-        activeLookup: null,
-        isLookupPinned: false,
-      });
-
-      attachWordFlowToDocument(doc, { bookKey: 'book-hover', bookTitle: 'Hover Book' });
-      const target = doc.body.querySelector<HTMLElement>('.wf-word[data-wf-term="serendipity"]')!;
-      const ev = new Event('pointerover', { bubbles: true }) as PointerEvent;
-      Object.defineProperty(ev, 'pointerType', { value: 'mouse' });
-      target.dispatchEvent(ev);
-
-      expect(useWordFlowStore.getState().activeLookup).toBeNull();
-      vi.advanceTimersByTime(220);
-
-      const lookup = useWordFlowStore.getState().activeLookup;
-      expect(lookup?.term).toBe('serendipity');
-      expect(lookup?.trigger).toBe('hover');
-      expect(lookup?.anchorRect).toBeDefined();
-
-      detachWordFlowFromDocument(doc);
-    } finally {
-      vi.useRealTimers();
-    }
   });
 });

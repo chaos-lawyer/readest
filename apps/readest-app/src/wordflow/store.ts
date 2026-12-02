@@ -1,16 +1,7 @@
 'use client';
 
 import { create } from 'zustand';
-import {
-  extractAnkiConfig,
-  syncAllEntriesToAnki,
-  syncEntryToAnki,
-  type BatchAnkiSyncResult,
-} from './ankiSync';
-import { authenticateGDrive, getGDriveUserEmail, syncWithGoogleDrive } from './gdriveSync';
-import { syncWithWebDav } from './webdavSync';
 import { normalizeTerm } from './normalization';
-import { translateSentence } from './sentenceTranslation';
 import {
   exportBackupV5,
   getAllEntries,
@@ -18,10 +9,10 @@ import {
   loadWordFlowSettings,
   saveWordEntry,
   saveWordFlowSettings,
-  updateContextTranslation,
   type ImportSummary,
   type SaveWordInput,
 } from './storage';
+import { extractSyncServerConfig, syncWithServer } from './syncServer';
 import type {
   ActiveLookupRequest,
   WordFlowBackupV5,
@@ -55,12 +46,7 @@ interface WordFlowState {
   saveWord: (input: SaveWordInput) => Promise<WordFlowEntry>;
   exportJsonBackup: () => Promise<WordFlowBackupV5>;
   importJsonBackup: (raw: string | WordFlowBackupV5) => Promise<ImportSummary>;
-  connectGDrive: (clientId: string) => Promise<string>;
-  connectGDriveWithToken: (token: string) => Promise<string>;
-  disconnectGDrive: () => void;
-  syncGDriveNow: () => Promise<{ syncedAt: string; entryCount: number }>;
-  syncWebDavNow: () => Promise<{ syncedAt: string; entryCount: number; remoteFound: boolean }>;
-  syncAnkiNow: () => Promise<BatchAnkiSyncResult>;
+  syncServerNow: () => Promise<{ syncedAt: string; pushedEntries: number; pulledEntries: number }>;
 }
 
 let initPromise: Promise<void> | null = null;
@@ -155,46 +141,12 @@ export const useWordFlowStore = create<WordFlowState>((set, get) => ({
   setSettingsOpen: (open) => set({ isSettingsOpen: open }),
 
   saveWord: async (input) => {
-    const { entry: saved, savedContext, contextNeedsTranslation } = await saveWordEntry(input);
+    const { entry: saved } = await saveWordEntry(input);
     await get().refreshEntries();
-    const { settings } = get();
-    const shouldTranslate =
-      settings.sentenceTranslationEnabled && savedContext && contextNeedsTranslation;
-
-    if (shouldTranslate) {
-      void (async () => {
-        try {
-          const translated = await translateSentence(savedContext.sentence, settings);
-          if (translated) {
-            await updateContextTranslation(
-              savedContext.stableId,
-              savedContext.sentence,
-              translated,
-            );
-            set((state) => ({ entriesVersion: state.entriesVersion + 1 }));
-          }
-        } catch (err) {
-          console.warn('Background sentence translation failed:', err);
-        } finally {
-          const latestSettings = get().settings;
-          if (latestSettings.ankiAutoSyncEnabled && latestSettings.ankiConnectUrl?.trim()) {
-            void syncEntryToAnki(saved, extractAnkiConfig(latestSettings), {
-              triggerWebSync: true,
-            }).catch((err) => console.warn('Silent Anki sync skipped:', err));
-          }
-        }
-      })();
-    } else if (settings.ankiAutoSyncEnabled && settings.ankiConnectUrl?.trim()) {
-      void syncEntryToAnki(saved, extractAnkiConfig(settings), { triggerWebSync: true }).catch(
-        (err) => console.warn('Silent Anki sync skipped:', err),
-      );
-    }
     return saved;
   },
 
-  exportJsonBackup: async () => {
-    return exportBackupV5();
-  },
+  exportJsonBackup: async () => exportBackupV5(),
 
   importJsonBackup: async (raw) => {
     const summary = await importBackupV5(raw);
@@ -203,107 +155,23 @@ export const useWordFlowStore = create<WordFlowState>((set, get) => ({
     return summary;
   },
 
-  connectGDrive: async (clientId) => {
-    set({ isSyncing: true, syncMessage: '正在打开 Google 授权...' });
-    try {
-      const { token, email } = await authenticateGDrive(clientId);
-      get().updateSettings({
-        gdriveClientId: clientId.trim(),
-        gdriveAccessToken: token,
-        gdriveEmail: email,
-      });
-      set({ isSyncing: false, syncMessage: `已连接 Google Drive (${email})` });
-      return email;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Google Drive 授权失败';
-      set({ isSyncing: false, syncMessage: msg });
-      throw err;
-    }
-  },
-
-  connectGDriveWithToken: async (token) => {
-    const trimmed = token.trim();
-    if (!trimmed) throw new Error('请粘贴有效的 Access Token');
-    set({ isSyncing: true, syncMessage: '正在验证 Token...' });
-    try {
-      const email = await getGDriveUserEmail(trimmed);
-      get().updateSettings({
-        gdriveAccessToken: trimmed,
-        gdriveEmail: email,
-      });
-      set({ isSyncing: false, syncMessage: `已连接 Google Drive (${email})` });
-      return email;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Token 验证失败';
-      set({ isSyncing: false, syncMessage: msg });
-      throw err;
-    }
-  },
-
-  disconnectGDrive: () => {
-    get().updateSettings({
-      gdriveAccessToken: '',
-      gdriveEmail: '',
-    });
-    set({ syncMessage: '已断开 Google Drive 连接' });
-  },
-
-  syncGDriveNow: async () => {
-    const { gdriveAccessToken } = get().settings;
-    set({ isSyncing: true, syncMessage: '正在与 Google Drive 合并同步...' });
-    try {
-      const result = await syncWithGoogleDrive(gdriveAccessToken);
-      await get().refreshEntries();
-      get().updateSettings({ gdriveLastSync: result.syncedAt });
-      set({
-        isSyncing: false,
-        syncMessage: `同步完成，当前共 ${result.entryCount} 个词条`,
-      });
-      return result;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Google Drive 同步失败';
-      set({ isSyncing: false, syncMessage: msg });
-      throw err;
-    }
-  },
-
-  syncWebDavNow: async () => {
-    const { webdavUrl, webdavUsername, webdavPassword } = get().settings;
-    set({ isSyncing: true, syncMessage: '正在与 WebDAV 合并同步...' });
-    try {
-      const result = await syncWithWebDav({
-        url: webdavUrl,
-        username: webdavUsername,
-        password: webdavPassword,
-      });
-      await get().refreshEntries();
-      get().updateSettings({ webdavLastSync: result.syncedAt });
-      set({
-        isSyncing: false,
-        syncMessage: `WebDAV 同步完成，当前共 ${result.entryCount} 个词条`,
-      });
-      return result;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'WebDAV 同步失败';
-      set({ isSyncing: false, syncMessage: msg });
-      throw err;
-    }
-  },
-
-  syncAnkiNow: async () => {
+  syncServerNow: async () => {
     const { settings } = get();
-    set({ isSyncing: true, syncMessage: '正在同步至 Anki...' });
+    if (!settings.syncServerUrl?.trim()) {
+      throw new Error('请先填写 WordFlow 服务端地址');
+    }
+    set({ isSyncing: true, syncMessage: '正在与 WordFlow 服务端增量同步...' });
     try {
-      const result = await syncAllEntriesToAnki(extractAnkiConfig(settings));
+      const result = await syncWithServer(extractSyncServerConfig(settings));
+      get().updateSettings({ syncServerLastSync: result.syncedAt });
       await get().refreshEntries();
-      get().updateSettings({ ankiLastSync: result.syncedAt });
-      const summary = `Anki 同步完成：新增 ${result.added}、更新 ${result.updated}、暂停 ${result.suspended}${
-        result.failed > 0 ? `，失败 ${result.failed}（${result.firstError}）` : ''
-      }`;
-      set({ isSyncing: false, syncMessage: summary });
+      set({
+        isSyncing: false,
+        syncMessage: `同步完成：推送 ${result.pushedEntries} 条，拉取 ${result.pulledEntries} 条`,
+      });
       return result;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Anki 同步失败';
+      const msg = err instanceof Error ? err.message : '服务端同步失败';
       set({ isSyncing: false, syncMessage: msg });
       throw err;
     }

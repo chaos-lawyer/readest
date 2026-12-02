@@ -1,6 +1,7 @@
 import { isTauriAppPlatform } from '@/services/environment';
 import { normalizeTerm } from './normalization';
 import { getDictCache, setDictCache } from './storage';
+import { buildSyncServerHeaders } from './syncServer';
 import type {
   DictionaryLookupResult,
   WordFlowDefinitionItem,
@@ -57,25 +58,25 @@ export async function lookupDictionary(
     };
   }
 
-  const baseUrl = (settings.nasDictUrl || '').trim().replace(/\/+$/, '');
-  const nasCacheKey = baseUrl ? `nas:${baseUrl}:${normalized}` : '';
+  const baseUrl = (settings.syncServerUrl || '').trim().replace(/\/+$/, '');
+  const serverCacheKey = baseUrl ? `sync_dict:${baseUrl}:${normalized}` : '';
 
-  if (settings.nasDictEnabled && nasCacheKey) {
-    const cachedNas = await getDictCache(nasCacheKey);
-    if (cachedNas) return cachedNas;
+  if (settings.syncServerEnabled && serverCacheKey) {
+    const cachedServer = await getDictCache(serverCacheKey);
+    if (cachedServer) return cachedServer;
   }
 
   const onlineCacheKey = `online:en:${normalized}`;
   const cachedOnline = await getDictCache(onlineCacheKey);
-  if (cachedOnline && !settings.nasDictEnabled) {
+  if (cachedOnline && !settings.syncServerEnabled) {
     return cachedOnline;
   }
 
-  if (settings.nasDictEnabled && baseUrl) {
-    const nasResult = await tryNasLookup(baseUrl, settings.nasDictToken || '', normalized);
-    if (nasResult) {
-      await setDictCache(nasCacheKey, nasResult);
-      return nasResult;
+  if (settings.syncServerEnabled && baseUrl) {
+    const serverResult = await trySyncServerDictLookup(baseUrl, settings, normalized);
+    if (serverResult) {
+      await setDictCache(serverCacheKey, serverResult);
+      return serverResult;
     }
   }
 
@@ -101,32 +102,6 @@ export async function lookupDictionary(
     await setDictCache(onlineCacheKey, result);
   }
   return result;
-}
-
-export async function testNasDictionaryConnection(
-  nasUrl: string,
-  token: string,
-): Promise<{ ok: boolean; message: string }> {
-  const baseUrl = nasUrl.trim().replace(/\/+$/, '');
-  if (!baseUrl) return { ok: false, message: '请先填写 NAS 词典地址' };
-  try {
-    const headers: Record<string, string> = {};
-    if (token.trim()) headers['Authorization'] = `Bearer ${token.trim()}`;
-    const res = await fetchWithTimeout(`${baseUrl}/v1/health`, NAS_TIMEOUT_MS, { headers });
-    if (res.ok) {
-      return { ok: true, message: 'NAS 词典连接正常' };
-    }
-    const lookupRes = await fetchWithTimeout(`${baseUrl}/v1/lookup?term=hello`, NAS_TIMEOUT_MS, {
-      headers,
-    });
-    if (lookupRes.ok) return { ok: true, message: 'NAS 词典查询接口可用' };
-    return { ok: false, message: `连接失败 (HTTP ${lookupRes.status})` };
-  } catch (err) {
-    return {
-      ok: false,
-      message: err instanceof Error ? err.message : '无法连接 NAS 词典服务',
-    };
-  }
 }
 
 export interface NormalizedDefinitionItem {
@@ -207,16 +182,19 @@ function parsePipeDelimitedDefinitions(rawTranslation: string): WordFlowDefiniti
   return items;
 }
 
-async function tryNasLookup(
+async function trySyncServerDictLookup(
   baseUrl: string,
-  token: string,
+  settings: WordFlowSettings,
   normalized: string,
 ): Promise<DictionaryLookupResult | null> {
   try {
-    const headers: Record<string, string> = {};
-    if (token.trim()) headers['Authorization'] = `Bearer ${token.trim()}`;
+    const headers = buildSyncServerHeaders({
+      apiToken: settings.syncServerApiToken,
+      basicAuthUser: settings.syncServerBasicAuthUser,
+      basicAuthPass: settings.syncServerBasicAuthPass,
+    });
     const res = await fetchWithTimeout(
-      `${baseUrl}/v1/lookup?term=${encodeURIComponent(normalized)}`,
+      `${baseUrl}/v1/dict/lookup?term=${encodeURIComponent(normalized)}`,
       NAS_TIMEOUT_MS,
       { headers },
     );
