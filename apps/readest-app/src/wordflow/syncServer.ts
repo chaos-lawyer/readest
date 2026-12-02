@@ -153,45 +153,106 @@ export async function syncWithServer(
   const headers = buildSyncServerHeaders(config);
   const localBackup = await exportBackupV5();
 
+  const toNonNegInt = (v: unknown, fallback = 0): number => {
+    const n = Math.floor(Number(v));
+    return Number.isFinite(n) && n >= 0 ? n : fallback;
+  };
+
+  const now = Date.now();
+  const pushEntries: Array<Record<string, unknown>> = [];
+  const pushedEntryIds = new Set<string>();
+  for (const e of localBackup.entries) {
+    const norm = String(e.normalizedTerm || e.displayForm || '')
+      .trim()
+      .slice(0, 300);
+    const sid = String(e.stableId || '')
+      .trim()
+      .slice(0, 200);
+    if (!norm || !sid) continue;
+    pushedEntryIds.add(sid);
+    const createdAt = toNonNegInt(e.createdAt, now);
+    const note =
+      e.customDefinition || (typeof e['userNote'] === 'string' ? (e['userNote'] as string) : '');
+    pushEntries.push({
+      stableId: sid,
+      language:
+        String(e.language || 'en')
+          .trim()
+          .slice(0, 32) || 'en',
+      normalizedTerm: norm,
+      lemma: String(e.lemma || ''),
+      displayForm: String(e.displayForm || norm),
+      isPhrase: e.isPhrase ? 1 : 0,
+      forms: Array.isArray(e.forms)
+        ? e.forms.map((f) => String(f || '').trim()).filter(Boolean)
+        : [],
+      status: Number.isInteger(e.status) && e.status >= -1 && e.status <= 10 ? e.status : 1,
+      definitions: Array.isArray(e.definitions) ? e.definitions : [],
+      phonetics: e.phonetics && typeof e.phonetics === 'object' ? e.phonetics : {},
+      translation: String(e.translation || ''),
+      userNote: String(note || ''),
+      createdAt,
+      updatedAt: toNonNegInt(e.updatedAt, createdAt),
+      deletedAt: null,
+    });
+  }
+
+  for (const t of localBackup.deletedTombstones || []) {
+    const tid = String(t.stableId || '')
+      .trim()
+      .slice(0, 200);
+    if (t.entityType === 'entry' && tid && !pushedEntryIds.has(tid)) {
+      const delTs = toNonNegInt(t.deletedAt, now);
+      pushEntries.push({
+        stableId: tid,
+        language: 'en',
+        normalizedTerm: tid,
+        updatedAt: delTs,
+        deletedAt: delTs,
+      });
+    }
+  }
+
+  const pushSources = localBackup.sources
+    .filter((s) => Boolean(String(s.stableId || '').trim()))
+    .map((s) => {
+      const sid = String(s.stableId).trim().slice(0, 200);
+      const ts = toNonNegInt(s.updatedAt || s.createdAt, now);
+      return {
+        stableId: sid,
+        sourceKey: String(s.sourceKey || sid)
+          .trim()
+          .slice(0, 200),
+        url: String(s.url || ''),
+        title: String(s.title || ''),
+        lastSeenAt: ts,
+        updatedAt: ts,
+        deletedAt: null,
+      };
+    });
+
+  const pushContexts = localBackup.contexts
+    .filter((c) => Boolean(String(c.stableId || '').trim() && String(c.entryStableId || '').trim()))
+    .map((c) => {
+      const createdAt = toNonNegInt(c.createdAt, now);
+      return {
+        stableId: String(c.stableId).trim().slice(0, 200),
+        entryStableId: String(c.entryStableId).trim().slice(0, 200),
+        sourceStableId: c.sourceStableId ? String(c.sourceStableId).trim().slice(0, 200) : null,
+        fingerprint: String(c.fingerprint || ''),
+        sentence: String(c.sentence || ''),
+        translation: String(c.translation || c.sentenceTranslation || ''),
+        createdAt,
+        updatedAt: toNonNegInt(c.updatedAt, createdAt),
+        deletedAt: null,
+      };
+    });
+
   const pushPayload = {
     clientId: 'readest',
-    entries: localBackup.entries.map((e) => ({
-      stableId: e.stableId,
-      language: e.language || 'en',
-      normalizedTerm: e.normalizedTerm,
-      lemma: e.lemma || '',
-      displayForm: e.displayForm || e.normalizedTerm,
-      isPhrase: e.isPhrase ? 1 : 0,
-      forms: Array.isArray(e.forms) ? e.forms : [],
-      status: e.status,
-      definitions: Array.isArray(e.definitions) ? e.definitions : [],
-      phonetics: e.phonetics || {},
-      translation: e.translation || '',
-      userNote: e.customDefinition || '',
-      createdAt: e.createdAt || Date.now(),
-      updatedAt: e.updatedAt || e.createdAt || Date.now(),
-      deletedAt: null,
-    })),
-    sources: localBackup.sources.map((s) => ({
-      stableId: s.stableId,
-      sourceKey: s.sourceKey,
-      url: s.url || '',
-      title: s.title || '',
-      lastSeenAt: s.updatedAt || s.createdAt || Date.now(),
-      updatedAt: s.updatedAt || s.createdAt || Date.now(),
-      deletedAt: null,
-    })),
-    contexts: localBackup.contexts.map((c) => ({
-      stableId: c.stableId,
-      entryStableId: c.entryStableId,
-      sourceStableId: c.sourceStableId || null,
-      fingerprint: c.fingerprint,
-      sentence: c.sentence,
-      translation: c.translation || c.sentenceTranslation || '',
-      createdAt: c.createdAt || Date.now(),
-      updatedAt: c.updatedAt || c.createdAt || Date.now(),
-      deletedAt: null,
-    })),
+    entries: pushEntries,
+    sources: pushSources,
+    contexts: pushContexts,
   };
 
   const pushRes = await fetchWithTimeout(`${baseUrl}/v1/sync/push`, {
@@ -203,7 +264,17 @@ export async function syncWithServer(
     throw new Error(`服务端认证失败 (HTTP ${pushRes.status})`);
   }
   if (!pushRes.ok) {
-    throw new Error(`推送词库失败 (HTTP ${pushRes.status})`);
+    let detail = '';
+    try {
+      const errBody = (await pushRes.json()) as { detail?: unknown };
+      detail =
+        typeof errBody?.detail === 'string'
+          ? errBody.detail
+          : JSON.stringify(errBody?.detail || errBody).slice(0, 200);
+    } catch {
+      // ignore non-json error body
+    }
+    throw new Error(`推送词库失败 (HTTP ${pushRes.status})${detail ? `: ${detail}` : ''}`);
   }
   const pushData = (await pushRes.json()) as {
     serverSeq?: number;
