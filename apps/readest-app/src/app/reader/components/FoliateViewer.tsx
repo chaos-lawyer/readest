@@ -73,9 +73,10 @@ import { mountWhiteTransparencyFilter } from '@/utils/imageBackground';
 import { layoutWarichu, relayoutWarichu } from '@/utils/warichu';
 import { refreshSectionGlosses, whenSelectionClears } from '@/app/reader/utils/wordlensSection';
 import { attachWordFlowToDocument } from '@/wordflow/highlighter';
+import { trackWordFlowAnnotationRange } from '@/wordflow/chapterHighlights';
+import type { Overlayer } from 'foliate-js/overlayer.js';
 import { useVocabularyStore } from '@/store/vocabularyStore';
 import { vocabularyLang } from '@/services/vocabulary/entry';
-import { initVocabularySync } from '@/services/vocabulary/vocabularySync';
 import { getBookDirFromLanguage, getBookDirFromWritingMode } from '@/utils/book';
 import { getIndexFromCfi } from '@/utils/cfi';
 import { useUICSS } from '@/hooks/useUICSS';
@@ -727,9 +728,18 @@ const FoliateViewer: React.FC<{
         manageDialogueHighlight(detail.doc, viewSettings);
       }
 
+      const getOverlayer = () =>
+        viewRef.current?.renderer?.getContents?.().find(({ doc }) => doc === detail.doc)
+          ?.overlayer as Overlayer | undefined;
       attachWordFlowToDocument(detail.doc, {
         bookKey,
         bookTitle: bookData.book?.title || '',
+        getReadingRange: () => viewRef.current?.lastLocation?.range,
+        redrawAnnotations: () => getOverlayer()?.redraw(),
+        hasAnnotationAt: (event) => {
+          const [value] = getOverlayer()?.hitTest(event) ?? [];
+          return typeof value === 'string' && !value.startsWith('foliate-search:');
+        },
       });
 
       setTimeout(() => {
@@ -827,10 +837,7 @@ const FoliateViewer: React.FC<{
   });
   useEffect(() => {
     if (!appService) return;
-    void useVocabularyStore
-      .getState()
-      .load(appService)
-      .then(() => initVocabularySync());
+    void useVocabularyStore.getState().load(appService);
   }, [appService]);
   const buildWordLensCtx = (bookLang?: string | null) => {
     // Read the live setting (not the first-render `settings` snapshot closed over
@@ -1056,6 +1063,12 @@ const FoliateViewer: React.FC<{
 
   useFoliateEvents(viewRef.current, {
     onLoad: docLoadHandler,
+    onDrawAnnotation: (event) => {
+      const { doc, range, annotation } = (
+        event as CustomEvent<{ doc: Document; range: Range; annotation: { value: string } }>
+      ).detail;
+      trackWordFlowAnnotationRange(doc, annotation.value, range);
+    },
     onStabilized: stabilizedHandler,
     onRelocate: progressRelocateHandler,
     onRendererRelocate: docRelocateHandler,

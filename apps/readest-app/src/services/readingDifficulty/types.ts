@@ -2,7 +2,7 @@ export type ReadingDifficultyTier = 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
 
 export type ReadingDifficultyStatus = 'ok' | 'non-english' | 'insufficient';
 
-export const READING_DIFFICULTY_VERSION = 2;
+export const READING_DIFFICULTY_VERSION = 3;
 
 export interface HardWordSample {
   word: string;
@@ -24,24 +24,24 @@ export interface BookReadingDifficulty {
   buckets: [number, number, number, number, number];
   /** Most frequent harder lemmas (rank > 5000) for book preview */
   topHardWords?: HardWordSample[];
-  /** Compact top-frequency lemma counts `[lemma, count]` for personal WordFlow coverage */
-  lemmaSample?: [string, number][];
   analyzedAt: number;
 }
 
 export interface PersonalCoverageStats {
-  /** % of sampled running words marked Familiar/Known/Ignored in WordFlow */
+  /** % of all sampled running words marked Familiar/Known/Ignored in WordFlow */
   knownPct: number;
-  /** % of sampled running words marked Learning/Recognized in WordFlow */
+  /** % of all sampled running words marked Learning/Recognized in WordFlow */
   learningPct: number;
-  /** % of sampled running words not yet in WordFlow */
+  /** % of all sampled running words not yet in WordFlow */
   unseenPct: number;
-  /** Count of distinct sampled lemmas marked Familiar/Known/Ignored */
+  /** Count of distinct lemmas marked Familiar/Known/Ignored */
   knownLemmas: number;
-  /** Count of distinct sampled lemmas marked Learning/Recognized */
+  /** Count of distinct lemmas marked Learning/Recognized */
   learningLemmas: number;
-  /** Total distinct lemmas in sample */
-  sampledLemmas: number;
+  /** Count of distinct lemmas not yet in WordFlow */
+  unseenLemmas: number;
+  /** Total distinct lemmas analyzed */
+  totalLemmas: number;
 }
 
 export interface DifficultyTierMeta {

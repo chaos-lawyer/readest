@@ -2,6 +2,7 @@
 
 import { Download, Loader2, Palette, RefreshCw, Server, Upload, X } from 'lucide-react';
 import React, { useRef, useState } from 'react';
+import { useTranslation } from '@/hooks/useTranslation';
 import { useWordFlowStore } from '../store';
 import { extractSyncServerConfig, testSyncServerConnection } from '../syncServer';
 import { DEFAULT_WORDFLOW_COLORS } from '../types';
@@ -16,6 +17,7 @@ const PRESET_NAMES: Record<string, string> = {
 };
 
 export const WordFlowSettingsDialog: React.FC = () => {
+  const _ = useTranslation();
   const isOpen = useWordFlowStore((s) => s.isSettingsOpen);
   const setSettingsOpen = useWordFlowStore((s) => s.setSettingsOpen);
   const settings = useWordFlowStore((s) => s.settings);
@@ -138,6 +140,15 @@ export const WordFlowSettingsDialog: React.FC = () => {
                 className='toggle toggle-primary toggle-sm'
                 checked={settings.enabled}
                 onChange={(e) => updateSettings({ enabled: e.target.checked })}
+              />
+            </label>
+            <label className='flex cursor-pointer items-center justify-between text-sm'>
+              <span>{_('Highlight Saved Phrases')}</span>
+              <input
+                type='checkbox'
+                className='toggle toggle-primary toggle-sm'
+                checked={settings.phraseHighlightEnabled}
+                onChange={(e) => updateSettings({ phraseHighlightEnabled: e.target.checked })}
               />
             </label>
             <label className='flex cursor-pointer items-center justify-between text-sm'>

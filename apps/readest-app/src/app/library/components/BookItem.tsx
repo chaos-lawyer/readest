@@ -65,15 +65,17 @@ const BookItem: React.FC<BookItemProps> = ({
   const showSpine = skeuomorphicCovers ?? settings.librarySkeuomorphicCovers;
   const iconSize15 = useResponsiveSize(15);
   const difficulty = useReadingDifficultyStore((state) => state.byHash[book.hash]);
+  const lemmaProfile = useReadingDifficultyStore((state) => state.lemmaProfilesByHash[book.hash]);
   const wfStatusMap = useWordFlowStore((state) => state.statusMap);
   const wfLemmaStatusMap = useWordFlowStore((state) => state.lemmaStatusMap);
   const wfEntriesVersion = useWordFlowStore((state) => state.entriesVersion);
   const validDifficulty = difficulty?.status === 'ok' ? difficulty : null;
   const difficultyMeta = validDifficulty ? getDifficultyTierMeta(validDifficulty.tier) : null;
   const personalCoverage = useMemo(
-    () => computePersonalCoverage(validDifficulty, wfStatusMap, wfLemmaStatusMap),
+    () =>
+      validDifficulty ? computePersonalCoverage(lemmaProfile, wfStatusMap, wfLemmaStatusMap) : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [validDifficulty, wfStatusMap, wfLemmaStatusMap, wfEntriesVersion],
+    [validDifficulty, lemmaProfile, wfStatusMap, wfLemmaStatusMap, wfEntriesVersion],
   );
   const difficultyTooltip =
     validDifficulty && difficultyMeta
@@ -152,15 +154,33 @@ const BookItem: React.FC<BookItemProps> = ({
       onClick={(e) => e.stopPropagation()}
     >
       <div
-        title={coverOnly ? book.title : undefined}
+        title={
+          mode === 'list' && !isSelectMode
+            ? _('Show Book Details')
+            : coverOnly
+              ? book.title
+              : undefined
+        }
         className={clsx(
           'bookitem-main relative flex justify-center overflow-hidden rounded-sm',
           !fitCoverInGrid && 'aspect-28/41',
           coverFit === 'crop' && 'shadow-md',
           mode === 'grid' && 'items-end',
           mode === 'list' && 'w-20 shrink-0 items-center',
+          mode === 'list' && !isSelectMode && 'cursor-pointer transition-opacity hover:opacity-90',
         )}
         style={bookitemMainStyle}
+        onPointerDown={(e) => {
+          if (mode === 'list' && !isSelectMode) {
+            e.stopPropagation();
+          }
+        }}
+        onClick={(e) => {
+          if (mode === 'list' && !isSelectMode) {
+            e.stopPropagation();
+            showBookDetailsModal(book);
+          }
+        }}
       >
         <BookCover
           mode={mode}

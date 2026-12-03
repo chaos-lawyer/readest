@@ -122,6 +122,7 @@ export const DEFAULT_WORDFLOW_COLORS: WordFlowColors = {
 export interface WordFlowSettings {
   enabled: boolean;
   highlightNewWords: boolean;
+  phraseHighlightEnabled: boolean;
   lemmaMatchingEnabled: boolean;
   hoverLookupEnabled: boolean;
   hoverDelayMs: number;
@@ -138,6 +139,7 @@ export interface WordFlowSettings {
 export const DEFAULT_WORDFLOW_SETTINGS: WordFlowSettings = {
   enabled: true,
   highlightNewWords: true,
+  phraseHighlightEnabled: true,
   lemmaMatchingEnabled: true,
   hoverLookupEnabled: true,
   hoverDelayMs: 260,

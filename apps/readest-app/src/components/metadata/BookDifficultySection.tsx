@@ -28,6 +28,7 @@ const BUCKET_BAR_CLASSES = [
 const BookDifficultySection: React.FC<BookDifficultySectionProps> = ({ book }) => {
   const { appService } = useEnv();
   const difficulty = useReadingDifficultyStore((state) => state.byHash[book.hash]);
+  const lemmaProfile = useReadingDifficultyStore((state) => state.lemmaProfilesByHash[book.hash]);
   const isAnalyzing = useReadingDifficultyStore((state) => !!state.analyzingHashes[book.hash]);
   const wfInitialized = useWordFlowStore((state) => state.initialized);
   const wfStatusMap = useWordFlowStore((state) => state.statusMap);
@@ -43,9 +44,12 @@ const BookDifficultySection: React.FC<BookDifficultySectionProps> = ({ book }) =
   }, [wfInitialized]);
 
   const personalCoverage = useMemo(
-    () => computePersonalCoverage(difficulty, wfStatusMap, wfLemmaStatusMap),
+    () =>
+      difficulty?.status === 'ok'
+        ? computePersonalCoverage(lemmaProfile, wfStatusMap, wfLemmaStatusMap)
+        : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [difficulty, wfStatusMap, wfLemmaStatusMap, wfEntriesVersion],
+    [difficulty, lemmaProfile, wfStatusMap, wfLemmaStatusMap, wfEntriesVersion],
   );
 
   if (!canAnalyze && !difficulty) return null;
@@ -156,10 +160,16 @@ const BookDifficultySection: React.FC<BookDifficultySectionProps> = ({ book }) =
           {personalCoverage && (
             <div className='eink-bordered bg-base-200/50 space-y-1.5 rounded-lg p-2.5'>
               <div className='flex items-center justify-between text-xs'>
-                <span className='font-medium'>WordFlow 个人词库匹配</span>
+                <span className='font-medium'>WordFlow 全量词库匹配</span>
                 <span className='text-neutral-content/70 tabular-nums'>
                   熟词覆盖{' '}
                   <strong className='text-base-content'>{personalCoverage.knownPct}%</strong>
+                  {' · '}
+                  {personalCoverage.knownPct >= 98
+                    ? '流畅泛读'
+                    : personalCoverage.knownPct >= 95
+                      ? '适合学习阅读'
+                      : '生词偏多'}
                 </span>
               </div>
               <div className='bg-base-300 flex h-2 w-full overflow-hidden rounded-full'>
@@ -180,12 +190,17 @@ const BookDifficultySection: React.FC<BookDifficultySectionProps> = ({ book }) =
               </div>
               <div className='text-neutral-content/70 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] tabular-nums'>
                 <span>
-                  熟词 {personalCoverage.knownPct}% ({personalCoverage.knownLemmas} 词元)
+                  熟词 {personalCoverage.knownPct}% ({personalCoverage.knownLemmas.toLocaleString()}{' '}
+                  词元)
                 </span>
                 <span>
-                  学习中 {personalCoverage.learningPct}% ({personalCoverage.learningLemmas} 词元)
+                  学习中 {personalCoverage.learningPct}% (
+                  {personalCoverage.learningLemmas.toLocaleString()} 词元)
                 </span>
-                <span>未收录 {personalCoverage.unseenPct}%</span>
+                <span>
+                  未收录 {personalCoverage.unseenPct}% (
+                  {personalCoverage.unseenLemmas.toLocaleString()} 词元)
+                </span>
               </div>
             </div>
           )}

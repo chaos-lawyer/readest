@@ -3,14 +3,13 @@ import React, { useEffect } from 'react';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { BiMoon, BiSun } from 'react-icons/bi';
-import { PiGear, PiChartBar, PiCardsThree } from 'react-icons/pi';
+import { PiGear, PiChartBar } from 'react-icons/pi';
 import { TbSunMoon } from 'react-icons/tb';
 import { MdZoomOut, MdZoomIn, MdCheck, MdInfoOutline, MdOutlineSensors } from 'react-icons/md';
 import { MdRemove, MdAdd, MdContrast } from 'react-icons/md';
 import { MdSync, MdSyncProblem } from 'react-icons/md';
 import { IoMdExpand } from 'react-icons/io';
 import { setReadingStatsDialogVisible } from '@/components/stats/ReadingStatsDialog';
-import { setVocabularyDialogVisible } from '@/components/vocabulary/VocabularyDialog';
 import { TbArrowAutofitWidth } from 'react-icons/tb';
 import { TbColumns1, TbColumns2 } from 'react-icons/tb';
 import { TbCarouselVertical, TbCarouselHorizontal } from 'react-icons/tb';
@@ -118,11 +117,6 @@ const ViewMenu: React.FC<ViewMenuProps> = ({
   const openReadingStats = () => {
     setIsDropdownOpen?.(false);
     setReadingStatsDialogVisible(true);
-  };
-
-  const openVocabulary = () => {
-    setIsDropdownOpen?.(false);
-    setVocabularyDialogVisible(true);
   };
 
   const openSettingsDialog = () => {
@@ -603,7 +597,6 @@ const ViewMenu: React.FC<ViewMenuProps> = ({
         onClick={cycleThemeMode}
       />
       <MenuItem label={_('Reading Statistics')} Icon={PiChartBar} onClick={openReadingStats} />
-      <MenuItem label={_('Vocabulary')} Icon={PiCardsThree} onClick={openVocabulary} />
       <MenuItem label={_('Settings')} Icon={PiGear} onClick={openSettingsDialog} />
     </Menu>
   );

@@ -83,7 +83,8 @@ export const WordFlowLookupSheet: React.FC = () => {
     setEditing(false);
     setSavedNotice('');
 
-    const lemmaEnabled = settings.lemmaMatchingEnabled !== false;
+    const lemmaEnabled =
+      settings.lemmaMatchingEnabled !== false && !activeLookup.term.includes(' ');
 
     const applyMatchedEntry = async (matched: EntryMatchResult) => {
       if (cancelled) return;

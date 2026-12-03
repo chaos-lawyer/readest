@@ -48,20 +48,20 @@ export function createStableId(prefix = 'wf'): string {
 }
 
 const BLOCK_TAGS = new Set([
-  'P',
-  'DIV',
-  'LI',
-  'BLOCKQUOTE',
-  'SECTION',
-  'ARTICLE',
-  'TD',
-  'TH',
-  'H1',
-  'H2',
-  'H3',
-  'H4',
-  'H5',
-  'H6',
+  'p',
+  'div',
+  'li',
+  'blockquote',
+  'section',
+  'article',
+  'td',
+  'th',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
 ]);
 
 /**
@@ -71,8 +71,8 @@ export function extractSentenceFromNode(node: Node | null, targetText = ''): str
   if (!node) return '';
   let block: Element | null =
     node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
-  while (block && !BLOCK_TAGS.has(block.tagName) && block.parentElement) {
-    if (block.parentElement.tagName === 'BODY') break;
+  while (block && !BLOCK_TAGS.has(block.localName) && block.parentElement) {
+    if (block.parentElement.localName === 'body') break;
     block = block.parentElement;
   }
   const fullText = (block?.textContent || node.textContent || '').replace(/\s+/g, ' ').trim();

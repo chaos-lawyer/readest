@@ -21,7 +21,6 @@ export const ALL_ANNOTATION_TOOL_TYPES: AnnotationToolType[] = [
   'contextdictionary',
   'xray',
   'systemdictionary',
-  'vocabulary',
   'translate',
   'tts',
   'proofread',

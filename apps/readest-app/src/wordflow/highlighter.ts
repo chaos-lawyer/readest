@@ -1,33 +1,20 @@
 import { extractSentenceFromNode, isEnglishPhrase, normalizeTerm } from './normalization';
-import { resolveTermStatus, useWordFlowStore } from './store';
-import { DEFAULT_WORDFLOW_COLORS, type LookupAnchorRect, type WordFlowStatus } from './types';
+import {
+  getPhraseOccurrence,
+  hasPendingChapterHighlights,
+  updateChapterHighlights,
+  WORD_CLASS,
+  type ChapterRangeHooks,
+} from './chapterHighlights';
+import { useWordFlowStore } from './store';
+import { DEFAULT_WORDFLOW_COLORS, type LookupAnchorRect } from './types';
 
 const STYLE_ATTR = 'data-wordflow-style';
-const WORD_CLASS = 'wf-word';
-const MAX_TEXT_NODES_PER_SECTION = 4000;
-const ENGLISH_WORD_RE = /[A-Za-z]+(?:['\u2019][A-Za-z]+)*/g;
-const SKIP_TAGS = new Set([
-  'SCRIPT',
-  'STYLE',
-  'NOSCRIPT',
-  'CODE',
-  'PRE',
-  'KBD',
-  'SAMP',
-  'SVG',
-  'MATH',
-  'RUBY',
-  'RT',
-  'RP',
-  'TEXTAREA',
-  'INPUT',
-  'SELECT',
-  'BUTTON',
-]);
-
 interface AttachedDocMeta {
   bookKey: string;
   bookTitle: string;
+  hooks: ChapterRangeHooks;
+  frame: Element | null;
   cleanup: () => void;
 }
 
@@ -36,6 +23,7 @@ let storeSubscribed = false;
 
 const WORDFLOW_SECTION_CSS = `
 .wf-word {
+  display: inline !important;
   border-radius: 3px;
   cursor: pointer;
   transition: background-color 120ms ease;
@@ -65,29 +53,23 @@ html[data-wf-enabled="1"] .wf-word[data-wf-status="-1"] {
 function ensureStoreSubscription(): void {
   if (storeSubscribed) return;
   storeSubscribed = true;
-  let lastVersion = -1;
-  useWordFlowStore.subscribe((state) => {
-    if (state.entriesVersion === lastVersion) return;
-    lastVersion = state.entriesVersion;
-    refreshAllAttachedDocuments();
+  useWordFlowStore.subscribe((state, previous) => {
+    if (
+      state.settings !== previous.settings ||
+      state.entriesVersion !== previous.entriesVersion ||
+      state.phraseIndex !== previous.phraseIndex
+    ) {
+      refreshAllAttachedDocuments();
+    }
   });
 }
 
 function ensureStyleInjected(doc: Document): void {
   if (doc.head?.querySelector(`style[${STYLE_ATTR}]`)) return;
-  const style = doc.createElement('style');
+  const style = doc.createElementNS('http://www.w3.org/1999/xhtml', 'style');
   style.setAttribute(STYLE_ATTR, '1');
   style.textContent = WORDFLOW_SECTION_CSS;
   (doc.head || doc.documentElement)?.appendChild(style);
-}
-
-function resolveStatus(
-  term: string,
-  statusMap: Map<string, WordFlowStatus>,
-  lemmaStatusMap: Map<string, WordFlowStatus>,
-  lemmaMatchingEnabled: boolean,
-): WordFlowStatus {
-  return resolveTermStatus(term, statusMap, lemmaStatusMap, lemmaMatchingEnabled);
 }
 
 function syncRootAttributes(doc: Document): void {
@@ -112,96 +94,15 @@ function syncRootAttributes(doc: Document): void {
   );
 }
 
-function wrapTextNodesInDocument(
-  doc: Document,
-  statusMap: Map<string, WordFlowStatus>,
-  lemmaStatusMap: Map<string, WordFlowStatus>,
-  lemmaMatchingEnabled: boolean,
-): void {
-  if (!doc.body) return;
-  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, {
-    acceptNode(node) {
-      const parent = node.parentElement;
-      if (!parent) return NodeFilter.FILTER_REJECT;
-      if (parent.classList.contains(WORD_CLASS)) return NodeFilter.FILTER_REJECT;
-      if (SKIP_TAGS.has(parent.tagName)) return NodeFilter.FILTER_REJECT;
-      if (parent.closest(`.${WORD_CLASS}, a, code, pre, ruby`)) return NodeFilter.FILTER_REJECT;
-      const text = node.nodeValue;
-      if (!text || !/[A-Za-z]/.test(text)) return NodeFilter.FILTER_REJECT;
-      return NodeFilter.FILTER_ACCEPT;
-    },
-  });
-
-  const textNodes: Text[] = [];
-  let current: Node | null = walker.nextNode();
-  while (current && textNodes.length < MAX_TEXT_NODES_PER_SECTION) {
-    textNodes.push(current as Text);
-    current = walker.nextNode();
-  }
-
-  for (const textNode of textNodes) {
-    const raw = textNode.nodeValue || '';
-    ENGLISH_WORD_RE.lastIndex = 0;
-    let match: RegExpExecArray | null = ENGLISH_WORD_RE.exec(raw);
-    if (!match) continue;
-
-    const fragment = doc.createDocumentFragment();
-    let lastIndex = 0;
-    while (match) {
-      const wordText = match[0];
-      const start = match.index;
-      if (start > lastIndex) {
-        fragment.appendChild(doc.createTextNode(raw.slice(lastIndex, start)));
-      }
-      const normalized = normalizeTerm(wordText);
-      const span = doc.createElement('span');
-      span.className = WORD_CLASS;
-      span.dataset['wfTerm'] = normalized;
-      span.dataset['wfStatus'] = String(
-        resolveStatus(normalized, statusMap, lemmaStatusMap, lemmaMatchingEnabled),
-      );
-      span.textContent = wordText;
-      fragment.appendChild(span);
-
-      lastIndex = start + wordText.length;
-      match = ENGLISH_WORD_RE.exec(raw);
-    }
-    if (lastIndex < raw.length) {
-      fragment.appendChild(doc.createTextNode(raw.slice(lastIndex)));
-    }
-    textNode.parentNode?.replaceChild(fragment, textNode);
-  }
-}
-
-function updateDocumentWordStatuses(doc: Document): void {
-  syncRootAttributes(doc);
-  const { settings, statusMap, lemmaStatusMap } = useWordFlowStore.getState();
-  if (!settings.enabled) return;
-  const lemmaMatchingEnabled = settings.lemmaMatchingEnabled !== false;
-
-  if (!doc.body?.querySelector(`.${WORD_CLASS}`)) {
-    wrapTextNodesInDocument(doc, statusMap, lemmaStatusMap, lemmaMatchingEnabled);
-    return;
-  }
-
-  const spans = doc.body.querySelectorAll<HTMLElement>(`.${WORD_CLASS}`);
-  for (const span of spans) {
-    const term = span.dataset['wfTerm'] || '';
-    if (!term) continue;
-    const nextStatus = String(resolveStatus(term, statusMap, lemmaStatusMap, lemmaMatchingEnabled));
-    if (span.dataset['wfStatus'] !== nextStatus) {
-      span.dataset['wfStatus'] = nextStatus;
-    }
-  }
-}
-
 export function refreshAllAttachedDocuments(): void {
-  for (const [doc] of attachedDocs) {
-    if (!doc.defaultView || !doc.body?.isConnected) {
+  for (const [doc, meta] of attachedDocs) {
+    if (meta.frame && (!meta.frame.isConnected || doc.defaultView?.frameElement !== meta.frame)) {
       detachWordFlowFromDocument(doc);
       continue;
     }
-    updateDocumentWordStatuses(doc);
+    if (!doc.body?.isConnected) continue;
+    syncRootAttributes(doc);
+    updateChapterHighlights(doc, meta.hooks);
   }
 }
 
@@ -264,7 +165,7 @@ function computeViewportAnchorRect(doc: Document, el: HTMLElement): LookupAnchor
  */
 export function attachWordFlowToDocument(
   doc: Document | null | undefined,
-  options: { bookKey: string; bookTitle: string },
+  options: { bookKey: string; bookTitle: string } & ChapterRangeHooks,
 ): void {
   if (!doc || !doc.body) return;
   ensureStoreSubscription();
@@ -274,22 +175,16 @@ export function attachWordFlowToDocument(
     const existing = attachedDocs.get(doc)!;
     existing.bookKey = options.bookKey;
     existing.bookTitle = options.bookTitle;
-    updateDocumentWordStatuses(doc);
+    existing.hooks = options;
+    syncRootAttributes(doc);
+    updateChapterHighlights(doc, options);
     return;
   }
 
   ensureStyleInjected(doc);
   syncRootAttributes(doc);
 
-  const state = useWordFlowStore.getState();
-  if (state.settings.enabled) {
-    wrapTextNodesInDocument(
-      doc,
-      state.statusMap,
-      state.lemmaStatusMap,
-      state.settings.lemmaMatchingEnabled !== false,
-    );
-  }
+  updateChapterHighlights(doc, options);
 
   let hoveredWordEl: HTMLElement | null = null;
   let lastTouchAt = 0;
@@ -315,6 +210,8 @@ export function attachWordFlowToDocument(
     const target = event.target as HTMLElement | null;
     const wordEl = target?.closest?.(`.${WORD_CLASS}`) as HTMLElement | null;
     if (!wordEl || wordEl === hoveredWordEl) return;
+    const occurrence = getPhraseOccurrence(wordEl);
+    if (occurrence && hoveredWordEl && occurrence === getPhraseOccurrence(hoveredWordEl)) return;
 
     const term = wordEl.dataset['wfTerm'] || normalizeTerm(wordEl.textContent);
     if (!term) return;
@@ -327,12 +224,14 @@ export function attachWordFlowToDocument(
     hoverOpenTimer = setTimeout(() => {
       hoverOpenTimer = null;
       if (hoveredWordEl !== wordEl || !wordEl.isConnected) return;
+      if (doc.getSelection()?.isCollapsed === false) return;
       const latestState = useWordFlowStore.getState();
       if (!latestState.settings.enabled || !latestState.settings.hoverLookupEnabled) return;
       if (latestState.isLookupPinned) return;
 
       const meta = attachedDocs.get(doc);
-      const displayForm = (wordEl.textContent || term).trim();
+      const displayForm =
+        getPhraseOccurrence(wordEl)?.displayForm ?? (wordEl.textContent || term).trim();
       const sentence = extractSentenceFromNode(wordEl, displayForm);
       const anchorRect = computeViewportAnchorRect(doc, wordEl);
 
@@ -353,6 +252,9 @@ export function attachWordFlowToDocument(
     if (!hoveredWordEl) return;
     const related = event.relatedTarget as HTMLElement | null;
     if (related && hoveredWordEl.contains(related)) return;
+    const relatedWord = related?.closest?.<HTMLElement>(`.${WORD_CLASS}`);
+    const occurrence = getPhraseOccurrence(hoveredWordEl);
+    if (occurrence && relatedWord && occurrence === getPhraseOccurrence(relatedWord)) return;
     hoveredWordEl = null;
     clearHoverOpenTimer();
     scheduleHoverLookupClose(220);
@@ -371,6 +273,7 @@ export function attachWordFlowToDocument(
     const target = event.target as HTMLElement | null;
     const wordEl = target?.closest?.(`.${WORD_CLASS}`) as HTMLElement | null;
     if (!wordEl) return;
+    if (wordEl.dataset['wfPhrase'] && attachedDocs.get(doc)?.hooks.hasAnnotationAt?.(event)) return;
 
     const term = wordEl.dataset['wfTerm'] || normalizeTerm(wordEl.textContent);
     if (!term) return;
@@ -382,7 +285,8 @@ export function attachWordFlowToDocument(
     cancelHoverLookupClose();
 
     const meta = attachedDocs.get(doc);
-    const displayForm = (wordEl.textContent || term).trim();
+    const displayForm =
+      getPhraseOccurrence(wordEl)?.displayForm ?? (wordEl.textContent || term).trim();
     const sentence = extractSentenceFromNode(wordEl, displayForm);
 
     wfState.openLookup({
@@ -426,6 +330,16 @@ export function attachWordFlowToDocument(
     });
   };
 
+  const onSelectionChange = () => {
+    const meta = attachedDocs.get(doc);
+    if (meta && hasPendingChapterHighlights(doc) && doc.getSelection()?.isCollapsed !== false) {
+      updateChapterHighlights(doc, meta.hooks);
+    }
+  };
+  const onPageHide = () => detachWordFlowFromDocument(doc);
+  const chapterWindow = doc.defaultView;
+  chapterWindow?.addEventListener('pagehide', onPageHide);
+  doc.addEventListener('selectionchange', onSelectionChange);
   doc.addEventListener('touchstart', onTouchStart, { passive: true });
   doc.addEventListener('pointerover', onPointerOver);
   doc.addEventListener('pointerout', onPointerOut);
@@ -435,8 +349,12 @@ export function attachWordFlowToDocument(
   attachedDocs.set(doc, {
     bookKey: options.bookKey,
     bookTitle: options.bookTitle,
+    hooks: options,
+    frame: chapterWindow?.frameElement ?? null,
     cleanup: () => {
-      clearHoverOpenTimer();
+      if (hoveredWordEl) clearHoverOpenTimer();
+      chapterWindow?.removeEventListener('pagehide', onPageHide);
+      doc.removeEventListener('selectionchange', onSelectionChange);
       doc.removeEventListener('touchstart', onTouchStart);
       doc.removeEventListener('pointerover', onPointerOver);
       doc.removeEventListener('pointerout', onPointerOut);

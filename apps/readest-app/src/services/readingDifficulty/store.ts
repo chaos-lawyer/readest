@@ -1,8 +1,9 @@
 import { create } from 'zustand';
 import type { Book } from '@/types/book';
 import type { AppService } from '@/types/system';
-import { analyzeTextDifficulty, loadFrequencyMap } from './analyzer';
+import { analyzeTextDifficultyFull, loadFrequencyMap } from './analyzer';
 import { canAnalyzeBookDifficulty, extractBookSampleTexts } from './extractor';
+import { loadAllLemmaProfiles, putLemmaProfile, type BookLemmaProfile } from './lemmaDb';
 import { READING_DIFFICULTY_VERSION, type BookReadingDifficulty } from './types';
 
 const STORAGE_KEY = 'readest-reading-difficulty-v1';
@@ -37,10 +38,15 @@ const waitIdle = (ms: number) =>
 
 interface ReadingDifficultyState {
   byHash: Record<string, BookReadingDifficulty>;
+  lemmaProfilesByHash: Record<string, BookLemmaProfile>;
   analyzingHashes: Record<string, boolean>;
   hydrated: boolean;
   hydrate: () => void;
-  setDifficulty: (hash: string, difficulty: BookReadingDifficulty) => void;
+  setDifficulty: (
+    hash: string,
+    difficulty: BookReadingDifficulty,
+    lemmaProfile?: BookLemmaProfile,
+  ) => void;
   enqueueBooks: (books: Book[], appService: AppService | null) => void;
   reanalyzeBook: (
     book: Book,
@@ -53,6 +59,7 @@ const queuedOrActive = new Set<string>();
 const failedHashes = new Set<string>();
 let isProcessing = false;
 let activeAppService: AppService | null = null;
+let lemmaHydrateStarted = false;
 
 const setAnalyzing = (hash: string, active: boolean) => {
   useReadingDifficultyStore.setState((state) => {
@@ -89,8 +96,8 @@ const processQueue = async () => {
       setAnalyzing(book.hash, true);
       try {
         const texts = await extractBookSampleTexts(appService, book);
-        const result = analyzeTextDifficulty(texts, freqMap);
-        useReadingDifficultyStore.getState().setDifficulty(book.hash, result);
+        const { difficulty, lemmaProfile } = analyzeTextDifficultyFull(texts, freqMap);
+        useReadingDifficultyStore.getState().setDifficulty(book.hash, difficulty, lemmaProfile);
       } catch (err) {
         failedHashes.add(book.hash);
         console.warn('[readingDifficulty] failed to analyze book', book.hash, err);
@@ -112,20 +119,39 @@ const processQueue = async () => {
 
 export const useReadingDifficultyStore = create<ReadingDifficultyState>((set, get) => ({
   byHash: {},
+  lemmaProfilesByHash: {},
   analyzingHashes: {},
   hydrated: false,
 
   hydrate: () => {
-    if (get().hydrated) return;
-    set({ byHash: loadPersistedMap(), hydrated: true });
+    if (!get().hydrated) {
+      set({ byHash: loadPersistedMap(), hydrated: true });
+    }
+    if (!lemmaHydrateStarted && typeof window !== 'undefined') {
+      lemmaHydrateStarted = true;
+      void loadAllLemmaProfiles().then((profiles) => {
+        if (Object.keys(profiles).length === 0) return;
+        set((state) => ({
+          lemmaProfilesByHash: { ...profiles, ...state.lemmaProfilesByHash },
+        }));
+      });
+    }
   },
 
-  setDifficulty: (hash, difficulty) => {
+  setDifficulty: (hash, difficulty, lemmaProfile) => {
     set((state) => {
       const next = { ...state.byHash, [hash]: difficulty };
       savePersistedMap(next);
-      return { byHash: next };
+      return {
+        byHash: next,
+        ...(lemmaProfile
+          ? { lemmaProfilesByHash: { ...state.lemmaProfilesByHash, [hash]: lemmaProfile } }
+          : {}),
+      };
     });
+    if (lemmaProfile && lemmaProfile.length > 0) {
+      void putLemmaProfile(hash, lemmaProfile);
+    }
   },
 
   enqueueBooks: (books, appService) => {
@@ -163,9 +189,9 @@ export const useReadingDifficultyStore = create<ReadingDifficultyState>((set, ge
         loadFrequencyMap(),
         extractBookSampleTexts(appService, book),
       ]);
-      const result = analyzeTextDifficulty(texts, freqMap);
-      get().setDifficulty(book.hash, result);
-      return result;
+      const { difficulty, lemmaProfile } = analyzeTextDifficultyFull(texts, freqMap);
+      get().setDifficulty(book.hash, difficulty, lemmaProfile);
+      return difficulty;
     } catch (err) {
       console.warn('[readingDifficulty] reanalyzeBook failed', book.hash, err);
       return null;

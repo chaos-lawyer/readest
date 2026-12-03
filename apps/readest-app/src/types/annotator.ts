@@ -8,7 +8,6 @@ export type AnnotationToolType =
   | 'contextdictionary'
   | 'xray'
   | 'systemdictionary'
-  | 'vocabulary'
   | 'translate'
   | 'tts'
   | 'proofread'

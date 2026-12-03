@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   analyzeTextDifficulty,
+  analyzeTextDifficultyFull,
   computePersonalCoverage,
   formatVocabSize,
   getDifficultyTier,
@@ -85,25 +86,25 @@ describe('readingDifficulty', () => {
     expect(getDifficultyTier(12100)).toBe('C2');
   });
 
-  it('extracts representative topHardWords and lemmaSample for harder passages', () => {
+  it('extracts representative topHardWords and full lemmaProfile for harder passages', () => {
     const hardPassage = Array.from(
       { length: 18 },
       () =>
         'The perspicacious philosopher scrutinized the ephemeral Hegelian dichotomy, elucidating how recalcitrant epistemological paradigms obfuscate ontological verisimilitude.',
     );
-    const result = analyzeTextDifficulty(hardPassage, freqMap);
+    const { difficulty: result, lemmaProfile } = analyzeTextDifficultyFull(hardPassage, freqMap);
     expect(result.status).toBe('ok');
     expect(result.topHardWords && result.topHardWords.length).toBeGreaterThan(0);
     expect(result.topHardWords?.every((w) => w.rank > 5000)).toBe(true);
-    expect(result.lemmaSample && result.lemmaSample.length).toBeGreaterThan(5);
+    expect(lemmaProfile.length).toBe(result.uniqueLemmas);
   });
 
-  it('computes personal WordFlow coverage from lemmaSample and status maps', () => {
+  it('computes personal WordFlow coverage across full lemmaProfile and status maps', () => {
     const passage = Array.from(
       { length: 20 },
       () => 'The boy walked to school with his friend every morning and talked about books.',
     );
-    const result = analyzeTextDifficulty(passage, freqMap);
+    const { difficulty, lemmaProfile } = analyzeTextDifficultyFull(passage, freqMap);
     const statusMap = new Map<string, WordFlowStatus>([
       ['the', WF_STATUS.KNOWN],
       ['boy', WF_STATUS.KNOWN],
@@ -113,10 +114,13 @@ describe('readingDifficulty', () => {
       ['friend', WF_STATUS.RECOGNIZED],
     ]);
     const lemmaStatusMap = new Map<string, WordFlowStatus>(statusMap);
-    const coverage = computePersonalCoverage(result, statusMap, lemmaStatusMap);
+    const coverage = computePersonalCoverage(lemmaProfile, statusMap, lemmaStatusMap);
     expect(coverage).not.toBeNull();
     expect(coverage!.knownPct).toBeGreaterThan(20);
     expect(coverage!.learningPct).toBeGreaterThan(5);
+    expect(coverage!.knownLemmas + coverage!.learningLemmas + coverage!.unseenLemmas).toBe(
+      difficulty.uniqueLemmas,
+    );
     expect(coverage!.knownPct + coverage!.learningPct + coverage!.unseenPct).toBeCloseTo(100, 0);
   });
 

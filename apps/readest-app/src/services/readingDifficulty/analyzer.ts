@@ -1,6 +1,7 @@
 import { getLemmaCandidates, stripPossessive } from '@/wordflow/lemmatizer';
 import { resolveTermStatus } from '@/wordflow/store';
 import { WF_STATUS, type WordFlowStatus } from '@/wordflow/types';
+import type { BookLemmaProfile } from './lemmaDb';
 import {
   READING_DIFFICULTY_VERSION,
   getDifficultyTier,
@@ -16,7 +17,6 @@ const MIN_ENGLISH_WORDS = 120;
 const MIN_ENGLISH_CHAR_RATIO = 0.3;
 const HARD_WORD_MIN_RANK = 5000;
 const MAX_HARD_WORDS = 12;
-const MAX_LEMMA_SAMPLE = 600;
 
 const ENGLISH_TOKEN_RE = /\b[A-Za-z][A-Za-z'’-]{0,31}\b/g;
 const NON_LATIN_LETTER_RE = /[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af\u0400-\u04ff\u0600-\u06ff]/g;
@@ -114,10 +114,10 @@ const roundVocabSize = (rank: number): number => {
   return Math.round(rank / 100) * 100;
 };
 
-export const analyzeTextDifficulty = (
+export const analyzeTextDifficultyFull = (
   texts: string[],
   freqMap: Map<string, number>,
-): BookReadingDifficulty => {
+): { difficulty: BookReadingDifficulty; lemmaProfile: BookLemmaProfile } => {
   const now = Date.now();
   let englishCharCount = 0;
   let nonLatinCharCount = 0;
@@ -166,15 +166,18 @@ export const analyzeTextDifficulty = (
   const totalLetters = englishCharCount + nonLatinCharCount;
   if (totalLetters === 0 || englishCharCount / totalLetters < MIN_ENGLISH_CHAR_RATIO) {
     return {
-      version: READING_DIFFICULTY_VERSION,
-      status: 'non-english',
-      vocabSize95: 0,
-      vocabSize98: 0,
-      tier: 'A2',
-      totalWords: 0,
-      uniqueLemmas: 0,
-      buckets: [0, 0, 0, 0, 0],
-      analyzedAt: now,
+      difficulty: {
+        version: READING_DIFFICULTY_VERSION,
+        status: 'non-english',
+        vocabSize95: 0,
+        vocabSize98: 0,
+        tier: 'A2',
+        totalWords: 0,
+        uniqueLemmas: 0,
+        buckets: [0, 0, 0, 0, 0],
+        analyzedAt: now,
+      },
+      lemmaProfile: [],
     };
   }
 
@@ -207,15 +210,18 @@ export const analyzeTextDifficulty = (
 
   if (totalWords < MIN_ENGLISH_WORDS) {
     return {
-      version: READING_DIFFICULTY_VERSION,
-      status: 'insufficient',
-      vocabSize95: 0,
-      vocabSize98: 0,
-      tier: 'A2',
-      totalWords,
-      uniqueLemmas: lemmaCounts.size,
-      buckets: [0, 0, 0, 0, 0],
-      analyzedAt: now,
+      difficulty: {
+        version: READING_DIFFICULTY_VERSION,
+        status: 'insufficient',
+        vocabSize95: 0,
+        vocabSize98: 0,
+        tier: 'A2',
+        totalWords,
+        uniqueLemmas: lemmaCounts.size,
+        buckets: [0, 0, 0, 0, 0],
+        analyzedAt: now,
+      },
+      lemmaProfile: [],
     };
   }
 
@@ -261,36 +267,39 @@ export const analyzeTextDifficulty = (
     .slice(0, MAX_HARD_WORDS)
     .map(([word, info]) => ({ word, count: info.count, rank: info.rank }));
 
-  // Compact top-frequency lemma sample for live personal WordFlow coverage calculation
-  const lemmaSample: [string, number][] = [...lemmaCounts.entries()]
-    .filter(([word]) => word.length >= 2)
+  // Full deduplicated lemma frequency profile stored in IndexedDB for accurate WordFlow coverage
+  const lemmaProfile: BookLemmaProfile = [...lemmaCounts.entries()]
     .sort((a, b) => b[1].count - a[1].count)
-    .slice(0, MAX_LEMMA_SAMPLE)
     .map(([word, info]) => [word, info.count]);
 
   return {
-    version: READING_DIFFICULTY_VERSION,
-    status: 'ok',
-    vocabSize95,
-    vocabSize98,
-    tier: getDifficultyTier(vocabSize95),
-    totalWords,
-    uniqueLemmas: lemmaCounts.size,
-    buckets: [toPct(b0), toPct(b1), toPct(b2), toPct(b3), toPct(b4)],
-    topHardWords,
-    lemmaSample,
-    analyzedAt: now,
+    difficulty: {
+      version: READING_DIFFICULTY_VERSION,
+      status: 'ok',
+      vocabSize95,
+      vocabSize98,
+      tier: getDifficultyTier(vocabSize95),
+      totalWords,
+      uniqueLemmas: lemmaCounts.size,
+      buckets: [toPct(b0), toPct(b1), toPct(b2), toPct(b3), toPct(b4)],
+      topHardWords,
+      analyzedAt: now,
+    },
+    lemmaProfile,
   };
 };
 
+export const analyzeTextDifficulty = (
+  texts: string[],
+  freqMap: Map<string, number>,
+): BookReadingDifficulty => analyzeTextDifficultyFull(texts, freqMap).difficulty;
+
 export const computePersonalCoverage = (
-  difficulty: BookReadingDifficulty | null | undefined,
+  lemmaProfile: BookLemmaProfile | null | undefined,
   statusMap: Map<string, WordFlowStatus>,
   lemmaStatusMap: Map<string, WordFlowStatus>,
 ): PersonalCoverageStats | null => {
-  if (!difficulty || difficulty.status !== 'ok') return null;
-  const sample = difficulty.lemmaSample;
-  if (!sample || sample.length === 0) return null;
+  if (!lemmaProfile || lemmaProfile.length === 0) return null;
   if (statusMap.size === 0 && lemmaStatusMap.size === 0) return null;
 
   let totalTokens = 0;
@@ -298,8 +307,9 @@ export const computePersonalCoverage = (
   let learningTokens = 0;
   let knownLemmas = 0;
   let learningLemmas = 0;
+  let unseenLemmas = 0;
 
-  for (const [lemma, count] of sample) {
+  for (const [lemma, count] of lemmaProfile) {
     totalTokens += count;
     const status = resolveTermStatus(lemma, statusMap, lemmaStatusMap, true);
     if (
@@ -312,6 +322,8 @@ export const computePersonalCoverage = (
     } else if (status === WF_STATUS.LEARNING || status === WF_STATUS.RECOGNIZED) {
       learningTokens += count;
       learningLemmas += 1;
+    } else {
+      unseenLemmas += 1;
     }
   }
 
@@ -326,6 +338,7 @@ export const computePersonalCoverage = (
     unseenPct,
     knownLemmas,
     learningLemmas,
-    sampledLemmas: sample.length,
+    unseenLemmas,
+    totalLemmas: lemmaProfile.length,
   };
 };

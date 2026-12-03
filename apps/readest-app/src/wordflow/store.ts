@@ -3,6 +3,7 @@
 import { create } from 'zustand';
 import { getLemmaCandidates, resolveCanonicalLemma } from './lemmatizer';
 import { normalizeTerm } from './normalization';
+import { updatePhraseIndex, type PhraseIndex } from './phraseIndex';
 import {
   exportBackupV5,
   getAllEntries,
@@ -28,6 +29,7 @@ interface WordFlowState {
   settings: WordFlowSettings;
   statusMap: Map<string, WordFlowStatus>;
   lemmaStatusMap: Map<string, WordFlowStatus>;
+  phraseIndex: PhraseIndex;
   entriesCount: number;
   entriesVersion: number;
   activeLookup: ActiveLookupRequest | null;
@@ -49,11 +51,53 @@ interface WordFlowState {
   saveWord: (input: SaveWordInput) => Promise<WordFlowEntry>;
   exportJsonBackup: () => Promise<WordFlowBackupV5>;
   importJsonBackup: (raw: string | WordFlowBackupV5) => Promise<ImportSummary>;
-  syncServerNow: () => Promise<{ syncedAt: string; pushedEntries: number; pulledEntries: number }>;
+  syncServerNow: (options?: { silent?: boolean }) => Promise<{
+    syncedAt: string;
+    pushedEntries: number;
+    pulledEntries: number;
+  }>;
+  triggerAutoSync: (options?: { immediate?: boolean }) => void;
   syncColorsFromServer: () => Promise<boolean>;
 }
 
+const AUTO_SYNC_DEBOUNCE_MS = 3_000;
+const AUTO_SYNC_INTERVAL_MS = 5 * 60 * 1_000;
+const AUTO_SYNC_FOREGROUND_THROTTLE_MS = 30_000;
+
 let initPromise: Promise<void> | null = null;
+let autoSyncTimer: ReturnType<typeof setTimeout> | null = null;
+let autoSyncListenersRegistered = false;
+let syncInFlight = false;
+let pendingFollowUpSync = false;
+let lastAutoSyncAttemptAt = 0;
+
+function canAutoSync(settings: WordFlowSettings): boolean {
+  return Boolean(settings.enabled && settings.syncServerEnabled && settings.syncServerUrl?.trim());
+}
+
+function ensureAutoSyncListeners(trigger: (opts?: { immediate?: boolean }) => void): void {
+  if (autoSyncListenersRegistered || typeof window === 'undefined') return;
+  autoSyncListenersRegistered = true;
+
+  window.setInterval(() => {
+    if (document.visibilityState === 'visible') {
+      trigger({ immediate: true });
+    }
+  }, AUTO_SYNC_INTERVAL_MS);
+
+  document.addEventListener('visibilitychange', () => {
+    if (
+      document.visibilityState === 'visible' &&
+      Date.now() - lastAutoSyncAttemptAt >= AUTO_SYNC_FOREGROUND_THROTTLE_MS
+    ) {
+      trigger({ immediate: true });
+    }
+  });
+
+  window.addEventListener('online', () => {
+    trigger({ immediate: true });
+  });
+}
 
 function pickHigherStatus(
   current: WordFlowStatus | undefined,
@@ -135,6 +179,7 @@ export const useWordFlowStore = create<WordFlowState>((set, get) => ({
   settings: loadWordFlowSettings(),
   statusMap: new Map(),
   lemmaStatusMap: new Map(),
+  phraseIndex: updatePhraseIndex([]),
   entriesCount: 0,
   entriesVersion: 0,
   activeLookup: null,
@@ -148,7 +193,8 @@ export const useWordFlowStore = create<WordFlowState>((set, get) => ({
     if (get().initialized) return;
     if (initPromise) return initPromise;
     initPromise = (async () => {
-      const settings = loadWordFlowSettings();
+      const initialSettings = get().settings;
+      const savedSettings = loadWordFlowSettings();
       let entries: WordFlowEntry[] = [];
       try {
         entries = await getAllEntries();
@@ -158,14 +204,18 @@ export const useWordFlowStore = create<WordFlowState>((set, get) => ({
       const { statusMap, lemmaStatusMap } = buildStatusMaps(entries);
       set((state) => ({
         initialized: true,
-        settings,
+        settings: state.settings === initialSettings ? savedSettings : state.settings,
         statusMap,
         lemmaStatusMap,
+        phraseIndex: updatePhraseIndex(entries, state.phraseIndex),
         entriesCount: entries.length,
         entriesVersion: state.entriesVersion + 1,
       }));
+      ensureAutoSyncListeners((opts) => get().triggerAutoSync(opts));
+      const { settings } = get();
       if (settings.syncServerEnabled && settings.syncServerUrl?.trim()) {
         void get().syncColorsFromServer();
+        get().triggerAutoSync({ immediate: true });
       }
     })();
     try {
@@ -181,12 +231,14 @@ export const useWordFlowStore = create<WordFlowState>((set, get) => ({
     set((state) => ({
       statusMap,
       lemmaStatusMap,
+      phraseIndex: updatePhraseIndex(entries, state.phraseIndex),
       entriesCount: entries.length,
       entriesVersion: state.entriesVersion + 1,
     }));
   },
 
   updateSettings: (patch) => {
+    const prev = get().settings;
     set((state) => {
       const next = { ...state.settings, ...patch };
       saveWordFlowSettings(next);
@@ -195,6 +247,13 @@ export const useWordFlowStore = create<WordFlowState>((set, get) => ({
         entriesVersion: state.entriesVersion + 1,
       };
     });
+    const next = get().settings;
+    if (
+      canAutoSync(next) &&
+      (!canAutoSync(prev) || patch.syncServerUrl !== undefined || patch.syncServerEnabled === true)
+    ) {
+      get().triggerAutoSync({ immediate: true });
+    }
   },
 
   toggleEnabled: () => {
@@ -215,6 +274,7 @@ export const useWordFlowStore = create<WordFlowState>((set, get) => ({
         input.lemmaMatchingEnabled ?? get().settings.lemmaMatchingEnabled !== false,
     });
     await get().refreshEntries();
+    get().triggerAutoSync();
     return saved;
   },
 
@@ -224,32 +284,97 @@ export const useWordFlowStore = create<WordFlowState>((set, get) => ({
     const summary = await importBackupV5(raw);
     await get().refreshEntries();
     set({ syncMessage: `已导入 ${summary.entries} 个词条、${summary.contexts} 条例句` });
+    get().triggerAutoSync();
     return summary;
   },
 
-  syncServerNow: async () => {
+  triggerAutoSync: (options) => {
+    const { settings } = get();
+    if (!canAutoSync(settings)) return;
+
+    if (syncInFlight) {
+      pendingFollowUpSync = true;
+      return;
+    }
+
+    if (autoSyncTimer) {
+      clearTimeout(autoSyncTimer);
+      autoSyncTimer = null;
+    }
+
+    const run = () => {
+      autoSyncTimer = null;
+      if (!canAutoSync(get().settings)) return;
+      if (syncInFlight) {
+        pendingFollowUpSync = true;
+        return;
+      }
+      void get()
+        .syncServerNow({ silent: true })
+        .catch((err) => {
+          console.warn('[WordFlow] auto-sync failed:', err);
+        });
+    };
+
+    if (options?.immediate) {
+      run();
+    } else {
+      autoSyncTimer = setTimeout(run, AUTO_SYNC_DEBOUNCE_MS);
+    }
+  },
+
+  syncServerNow: async (options) => {
+    const silent = options?.silent === true;
     const { settings } = get();
     if (!settings.syncServerUrl?.trim()) {
       throw new Error('请先填写 WordFlow 服务端地址');
     }
-    set({ isSyncing: true, syncMessage: '正在与 WordFlow 服务端增量同步...' });
+    if (syncInFlight) {
+      pendingFollowUpSync = true;
+      return { syncedAt: settings.syncServerLastSync || '', pushedEntries: 0, pulledEntries: 0 };
+    }
+    syncInFlight = true;
+    lastAutoSyncAttemptAt = Date.now();
+    if (!silent) {
+      set({ isSyncing: true, syncMessage: '正在与 WordFlow 服务端增量同步...' });
+    } else {
+      set({ isSyncing: true });
+    }
     try {
       const result = await syncWithServer(extractSyncServerConfig(settings));
-      get().updateSettings({
+      const nextPatch: Partial<WordFlowSettings> = {
         syncServerLastSync: result.syncedAt,
         ...(result.colors ? { colors: result.colors } : {}),
         ...(result.colorPreset ? { colorPreset: result.colorPreset } : {}),
+      };
+      set((state) => {
+        const next = { ...state.settings, ...nextPatch };
+        saveWordFlowSettings(next);
+        return { settings: next };
       });
       await get().refreshEntries();
       set({
         isSyncing: false,
-        syncMessage: `同步完成：推送 ${result.pushedEntries} 条，拉取 ${result.pulledEntries} 条`,
+        ...(!silent || result.pushedEntries > 0 || result.pulledEntries > 0
+          ? {
+              syncMessage: `同步完成：推送 ${result.pushedEntries} 条，拉取 ${result.pulledEntries} 条`,
+            }
+          : {}),
       });
       return result;
     } catch (err) {
       const msg = err instanceof Error ? err.message : '服务端同步失败';
-      set({ isSyncing: false, syncMessage: msg });
+      set({
+        isSyncing: false,
+        ...(!silent ? { syncMessage: msg } : {}),
+      });
       throw err;
+    } finally {
+      syncInFlight = false;
+      if (pendingFollowUpSync) {
+        pendingFollowUpSync = false;
+        get().triggerAutoSync();
+      }
     }
   },
 
