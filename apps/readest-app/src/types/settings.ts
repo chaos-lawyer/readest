@@ -30,6 +30,7 @@ export const LibrarySortByType = {
   Progress: 'progress',
   Pages: 'pages',
   TimeRemaining: 'timeRemaining',
+  Difficulty: 'difficulty',
 } as const;
 
 export type LibrarySortByType = (typeof LibrarySortByType)[keyof typeof LibrarySortByType];

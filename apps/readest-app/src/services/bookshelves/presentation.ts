@@ -190,11 +190,12 @@ export const presentBookshelf = (
       let cmp = compareSortValues(aValue, bValue, uiLanguage, criterion.by);
       if (cmp === 0 && criterion.by === LibrarySortByType.Series) cmp = seriesTie;
       if (Number.isNaN(cmp)) continue;
-      // No time remaining (Infinity) stays last in both directions, as between books.
-      const missingTime =
-        criterion.by === LibrarySortByType.TimeRemaining &&
+      // Missing time remaining / difficulty (Infinity) stays last in both directions.
+      const missingAtEnd =
+        (criterion.by === LibrarySortByType.TimeRemaining ||
+          criterion.by === LibrarySortByType.Difficulty) &&
         Number.isFinite(aValue) !== Number.isFinite(bValue);
-      if (cmp !== 0) return missingTime ? cmp : cmp * (criterion.ascending ? 1 : -1);
+      if (cmp !== 0) return missingAtEnd ? cmp : cmp * (criterion.ascending ? 1 : -1);
     }
     return 0;
   };

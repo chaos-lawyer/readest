@@ -24,6 +24,7 @@ export const METADATA_SORT_BY_ORDER: LibraryMetadataSortByType[] = [
   LibrarySortByType.Published,
   LibrarySortByType.Progress,
   LibrarySortByType.TimeRemaining,
+  LibrarySortByType.Difficulty,
 ];
 
 const METADATA_SORT_KEY_SET = new Set<string>(METADATA_SORT_BY_ORDER);
@@ -39,6 +40,7 @@ const DEFAULT_ASCENDING_BY_KEY: Record<LibraryMetadataSortByType, boolean> = {
   [LibrarySortByType.Published]: false,
   [LibrarySortByType.Progress]: false,
   [LibrarySortByType.TimeRemaining]: true,
+  [LibrarySortByType.Difficulty]: true,
 };
 
 const isMetadataSortKey = (value: string): value is LibraryMetadataSortByType =>

@@ -37,6 +37,7 @@ import { saveSysSettings } from '@/helpers/settings';
 import BookCover from '@/components/BookCover';
 import BookCoverViewer, { useBookCoverViewer } from '@/components/BookCoverViewer';
 import BookStatsSection from '@/components/stats/BookStatsSection';
+import BookDifficultySection from './BookDifficultySection';
 import Dropdown from '../Dropdown';
 import MenuItem from '../MenuItem';
 
@@ -464,6 +465,7 @@ const BookDetailView: React.FC<BookDetailViewProps> = ({
           )}
         </div>
         <BookStatsSection book={book} />
+        <BookDifficultySection book={book} />
         <div className='metadata-description'>
           <button
             className={clsx(

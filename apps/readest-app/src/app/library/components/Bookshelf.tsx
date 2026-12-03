@@ -63,6 +63,7 @@ import {
   mergeBookshelfVisibleOrder,
 } from '@/services/bookshelves/ordering';
 import { presentBookshelf } from '@/services/bookshelves/presentation';
+import { useReadingDifficultyStore } from '@/services/readingDifficulty/store';
 import type { BookshelfDefinition } from '@/types/bookshelf';
 import { resolveBookshelfLayout } from '@/services/bookshelves/definitions';
 import BookshelfStream, { type ShelfSection } from './BookshelfStream';
@@ -196,6 +197,9 @@ const Bookshelf: React.FC<BookshelfProps> = ({
         ? resolveLibrarySortOrder(settings, globalSort, searchParams)
         : undefined,
     [settings, globalSort, searchParams],
+  );
+  const difficultySortTrigger = useReadingDifficultyStore((state) =>
+    globalSort.by === LibrarySortByType.Difficulty ? state.byHash : null,
   );
   const definitions = useMemo(
     () =>
@@ -418,6 +422,7 @@ const Bookshelf: React.FC<BookshelfProps> = ({
     uiLanguage,
     pageDurations,
     manualGroupName,
+    difficultySortTrigger,
     _,
   ]);
   const sortedBookshelfItems = useMemo(

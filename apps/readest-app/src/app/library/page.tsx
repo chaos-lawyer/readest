@@ -64,6 +64,8 @@ import { useAbsOfflineDownload } from './hooks/useAbsOfflineDownload';
 import { useAutoImportFolders } from './hooks/useAutoImportFolders';
 import { useBookDataStore } from '@/store/bookDataStore';
 import { useTransferStore } from '@/store/transferStore';
+import { useReadingDifficultyStore } from '@/services/readingDifficulty';
+import { useWordFlowStore } from '@/wordflow/store';
 import { useBackgroundTexture } from '@/hooks/useBackgroundTexture';
 import { getLibraryViewSettings } from '@/helpers/settings';
 import { useAppUrlIngress } from '@/hooks/useAppUrlIngress';
@@ -405,6 +407,16 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   useLibraryFileSync();
   useLibraryRefresh(scrollRef, pullLibrary);
   const { isDragging } = useDragDropImport();
+
+  useEffect(() => {
+    useReadingDifficultyStore.getState().hydrate();
+    void useWordFlowStore.getState().init();
+  }, []);
+
+  useEffect(() => {
+    if (!libraryLoaded || !appService || libraryBooks.length === 0) return;
+    useReadingDifficultyStore.getState().enqueueBooks(libraryBooks, appService);
+  }, [libraryLoaded, appService, libraryBooks]);
   useShortcuts({
     onToggleFullscreen: () => {
       if (!isTauriAppPlatform()) return false;

@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { MdCheckCircle, MdCheckCircleOutline, MdOutlineOfflinePin } from 'react-icons/md';
 import { LiaHeadphonesSolid, LiaInfoCircleSolid } from 'react-icons/lia';
 
@@ -13,6 +13,13 @@ import { isAudiobook } from '@/utils/audiobook';
 import { formatAuthors, formatDescription, formatSeries } from '@/utils/book';
 import { splitDuration } from '@/utils/time';
 import { INDETERMINATE_PROGRESS } from '@/utils/transfer';
+import {
+  computePersonalCoverage,
+  formatVocabSize,
+  getDifficultyTierMeta,
+  useReadingDifficultyStore,
+} from '@/services/readingDifficulty';
+import { useWordFlowStore } from '@/wordflow/store';
 import { getBookTags } from '../utils/libraryUtils';
 import ReadingProgress from './ReadingProgress';
 import BookCover from '@/components/BookCover';
@@ -57,6 +64,21 @@ const BookItem: React.FC<BookItemProps> = ({
   const { settings } = useSettingsStore();
   const showSpine = skeuomorphicCovers ?? settings.librarySkeuomorphicCovers;
   const iconSize15 = useResponsiveSize(15);
+  const difficulty = useReadingDifficultyStore((state) => state.byHash[book.hash]);
+  const wfStatusMap = useWordFlowStore((state) => state.statusMap);
+  const wfLemmaStatusMap = useWordFlowStore((state) => state.lemmaStatusMap);
+  const wfEntriesVersion = useWordFlowStore((state) => state.entriesVersion);
+  const validDifficulty = difficulty?.status === 'ok' ? difficulty : null;
+  const difficultyMeta = validDifficulty ? getDifficultyTierMeta(validDifficulty.tier) : null;
+  const personalCoverage = useMemo(
+    () => computePersonalCoverage(validDifficulty, wfStatusMap, wfLemmaStatusMap),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [validDifficulty, wfStatusMap, wfLemmaStatusMap, wfEntriesVersion],
+  );
+  const difficultyTooltip =
+    validDifficulty && difficultyMeta
+      ? `${difficultyMeta.label} (${difficultyMeta.tier}) · 95%覆盖约 ${formatVocabSize(validDifficulty.vocabSize95)} 词 · 98%覆盖约 ${formatVocabSize(validDifficulty.vocabSize98)} 词${personalCoverage ? ` · WordFlow熟词 ${personalCoverage.knownPct}%` : ''}`
+      : undefined;
 
   // Reset during render, not in an effect: a cached cover reports its size
   // before a mount effect runs, and the effect would then drop it, leaving the
@@ -174,6 +196,17 @@ const BookItem: React.FC<BookItemProps> = ({
             #{seriesIndex}
           </span>
         )}
+        {coverOnly && validDifficulty && difficultyMeta && (
+          <span
+            title={difficultyTooltip}
+            className={clsx(
+              'eink-bordered bg-base-100/90 text-base-content absolute start-1 top-1 rounded-sm border px-1 text-[10px] font-semibold leading-4 shadow-sm',
+              difficultyMeta.badgeClassName,
+            )}
+          >
+            {difficultyMeta.shortLabel}·{formatVocabSize(validDifficulty.vocabSize95)}
+          </span>
+        )}
         {bookSelected && (
           <div className='absolute inset-0 bg-black opacity-30 transition-opacity duration-300'></div>
         )}
@@ -222,8 +255,8 @@ const BookItem: React.FC<BookItemProps> = ({
           )}
           <div
             className={clsx(
-              'flex items-center',
-              book.progress || book.readingStatus || isAbsBook || pageCount
+              'flex items-center gap-1',
+              book.progress || book.readingStatus || isAbsBook || pageCount || validDifficulty
                 ? 'justify-between'
                 : 'justify-end',
             )}
@@ -232,24 +265,40 @@ const BookItem: React.FC<BookItemProps> = ({
               minHeight: `${iconSize15}px`,
             }}
           >
-            {isAbsBook && book.readingStatus !== 'finished' ? (
-              <div
-                className='text-neutral-content/70 flex min-w-0 justify-between text-xs'
-                role='status'
-              >
-                <span className='truncate tabular-nums'>
-                  {isPodcastShow ? episodeCountLabel : absTimeLabel}
+            <div className='flex min-w-0 items-center gap-1.5'>
+              {isAbsBook && book.readingStatus !== 'finished' ? (
+                <div
+                  className='text-neutral-content/70 flex min-w-0 justify-between text-xs'
+                  role='status'
+                >
+                  <span className='truncate tabular-nums'>
+                    {isPodcastShow ? episodeCountLabel : absTimeLabel}
+                  </span>
+                </div>
+              ) : (
+                (book.progress || book.readingStatus || pageCount) && (
+                  <ReadingProgress
+                    book={book}
+                    showTimeRemaining={showTimeRemaining}
+                    pageCount={pageCount}
+                  />
+                )
+              )}
+              {validDifficulty && difficultyMeta && (
+                <span
+                  title={difficultyTooltip}
+                  aria-label={difficultyTooltip}
+                  className={clsx(
+                    'eink-bordered inline-flex h-3.5 shrink-0 items-center whitespace-nowrap rounded-sm border px-1 text-[10px] font-medium leading-none tabular-nums',
+                    difficultyMeta.badgeClassName,
+                  )}
+                >
+                  {mode === 'list'
+                    ? `${difficultyMeta.shortLabel} · ${difficultyMeta.label} · ${formatVocabSize(validDifficulty.vocabSize95)}${personalCoverage && personalCoverage.knownPct > 0 ? ` · 熟词${Math.round(personalCoverage.knownPct)}%` : ''}`
+                    : `${difficultyMeta.shortLabel} · ${formatVocabSize(validDifficulty.vocabSize95)}`}
                 </span>
-              </div>
-            ) : (
-              (book.progress || book.readingStatus || pageCount) && (
-                <ReadingProgress
-                  book={book}
-                  showTimeRemaining={showTimeRemaining}
-                  pageCount={pageCount}
-                />
-              )
-            )}
+              )}
+            </div>
             {mode === 'list' && tags.length > 0 && (
               // The tags only take the space left between the progress and the
               // icons, and clip (fading out) when it runs out. `w-0` zeroes their

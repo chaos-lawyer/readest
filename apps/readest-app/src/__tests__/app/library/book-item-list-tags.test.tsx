@@ -42,7 +42,7 @@ describe('book tags in the library list view', () => {
     const tags = screen.getByLabelText('Tags');
     expect(tags.textContent).toBe('FictionSci-Fi');
     const progress = screen.getByRole('status');
-    expect(progress.nextElementSibling).toBe(tags);
+    expect(progress.parentElement?.nextElementSibling).toBe(tags);
   });
 
   it('does not show tags in the grid view', () => {

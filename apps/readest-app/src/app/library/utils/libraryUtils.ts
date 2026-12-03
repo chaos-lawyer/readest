@@ -24,6 +24,7 @@ import type { TranslationFunc } from '@/hooks/useTranslation';
 import { stubTranslation as _ } from '@/utils/misc';
 import { SIZE_PER_LOC, SIZE_PER_TIME_UNIT } from '@/services/constants';
 import { isFeedBook } from '@/services/rss/feedBookUrl';
+import { useReadingDifficultyStore } from '@/services/readingDifficulty/store';
 import { isAbsOfflineCapable, isAudiobook } from '@/utils/audiobook';
 
 /** Valid sort types for the library */
@@ -643,6 +644,17 @@ const compareBookByKey = (
       if (bTime === undefined) return -1;
       return aTime - bTime;
     }
+    case LibrarySortByType.Difficulty: {
+      const byHash = useReadingDifficultyStore.getState().byHash;
+      const aEntry = byHash[a.hash];
+      const bEntry = byHash[b.hash];
+      const aDiff = aEntry?.status === 'ok' ? aEntry.vocabSize95 : undefined;
+      const bDiff = bEntry?.status === 'ok' ? bEntry.vocabSize95 : undefined;
+      if (aDiff === undefined && bDiff === undefined) return 0;
+      if (aDiff === undefined) return 1;
+      if (bDiff === undefined) return -1;
+      return aDiff - bDiff;
+    }
     default:
       return new Date(a.updatedAt).getTime() - new Date(b.updatedAt).getTime();
   }
@@ -662,6 +674,12 @@ const compareBookByCriterion = (
   if (by === LibrarySortByType.TimeRemaining) {
     const aMissing = getDisplayedTimeRemaining(a, pageDurations?.[a.hash]) === undefined;
     const bMissing = getDisplayedTimeRemaining(b, pageDurations?.[b.hash]) === undefined;
+    if (aMissing !== bMissing) return cmp;
+  }
+  if (by === LibrarySortByType.Difficulty) {
+    const byHash = useReadingDifficultyStore.getState().byHash;
+    const aMissing = byHash[a.hash]?.status !== 'ok';
+    const bMissing = byHash[b.hash]?.status !== 'ok';
     if (aMissing !== bMissing) return cmp;
   }
   return cmp * (ascending ? 1 : -1);
@@ -1104,6 +1122,11 @@ export const getBookSortValue = (book: Book, sortBy: LibrarySortByType): number 
       // Return Infinity if a book does not have time remaining (ie. if the book is unread or finished) so it is sorted after books with time remaining
       return getTimeRemainingMinutes(book) ?? Infinity;
 
+    case LibrarySortByType.Difficulty: {
+      const entry = useReadingDifficultyStore.getState().byHash[book.hash];
+      return entry?.status === 'ok' ? entry.vocabSize95 : Infinity;
+    }
+
     default:
       return book.updatedAt;
   }
@@ -1185,6 +1208,16 @@ export const getGroupSortValue = (
     case LibrarySortByType.TimeRemaining:
       // Return book with least amount of time remaining
       return Math.min(...books.map((b) => getTimeRemainingMinutes(b) ?? Infinity));
+
+    case LibrarySortByType.Difficulty: {
+      const byHash = useReadingDifficultyStore.getState().byHash;
+      return Math.min(
+        ...books.map((b) => {
+          const entry = byHash[b.hash];
+          return entry?.status === 'ok' ? entry.vocabSize95 : Infinity;
+        }),
+      );
+    }
 
     default:
       return Math.max(...books.map((b) => b.updatedAt));
