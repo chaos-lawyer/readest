@@ -1964,18 +1964,13 @@ describe('useTTSControl quota toast', () => {
     });
   };
 
-  it('shows a toast when the premium TTS quota is exceeded', async () => {
+  it('does not register premium TTS auth/quota listeners in local-only build', async () => {
     await startSession();
     const controller = ttsControllerInstances[0] as {
       addEventListener: ReturnType<typeof vi.fn>;
     };
-    const call = controller.addEventListener.mock.calls.find(
-      (args: unknown[]) => args[0] === 'tts-quota-exceeded',
-    );
-    expect(call).toBeDefined();
-    const dispatchSpy = vi.spyOn(eventDispatcher, 'dispatch');
-    (call![1] as () => void)();
-    expect(dispatchSpy).toHaveBeenCalledWith('toast', expect.objectContaining({ type: 'error' }));
-    dispatchSpy.mockRestore();
+    const eventNames = controller.addEventListener.mock.calls.map((args: unknown[]) => args[0]);
+    expect(eventNames).not.toContain('tts-quota-exceeded');
+    expect(eventNames).not.toContain('tts-need-auth');
   });
 });

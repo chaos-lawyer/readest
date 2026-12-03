@@ -307,7 +307,7 @@ describe('BookTTSCacheStore', () => {
     test.each([
       ['cfi-unchanged', 'hash-publish-cfi-unchanged'],
       [undefined, 'hash-publish-unset'],
-    ] as const)('publishes a changed download record without a page turn (location: %s)', async (location, hash) => {
+    ] as const)('saves a changed download record locally without publishing to Readest Cloud (location: %s)', async (location, hash) => {
       auth.getUserID.mockResolvedValue('test-user');
       auth.getAccessToken.mockResolvedValue('test-token');
       const requests: { configs: Partial<BookConfig>[] }[] = [];
@@ -330,8 +330,6 @@ describe('BookTTSCacheStore', () => {
         lastPushedAtConfig: 41,
         audiobook: { version: 1, files: [], chapters: [], mappings: [], createdAt: 1 },
       };
-      const persisted = Promise.withResolvers<void>();
-      vi.mocked(appService.saveBookConfig).mockImplementationOnce(() => persisted.promise);
       bookData.pushBookData.mockImplementationOnce(async (...args: unknown[]) => {
         const listings = args[3] as Map<string, Set<string> | null>;
         listings.set('webdav', new Set(['1-a.mp3', '1-a.json']));
@@ -339,115 +337,16 @@ describe('BookTTSCacheStore', () => {
         return 1;
       });
       await store.completeDownloadSections([]);
-      await vi.waitFor(() => expect(appService.saveBookConfig).toHaveBeenCalled());
-      expect(requests).toHaveLength(0);
-      persisted.resolve();
+      await vi.waitFor(() => expect(appService.saveBookConfig).toHaveBeenCalledTimes(1));
 
-      await vi.waitFor(() => expect(requests).toHaveLength(1));
-      expect(requests[0]?.configs).toEqual([
-        {
-          bookHash: hash,
-          metaHash: 'meta-rec4',
-          updatedAt: 0,
-          ttsPacks: { webdav: ['1-a.mp3'], readest: ['1-a.mp3'] },
-        },
-      ]);
+      expect(bookConfig.config?.ttsPacks).toEqual({
+        webdav: ['1-a.mp3'],
+        readest: ['1-a.mp3'],
+      });
       expect(bookConfig.config?.updatedAt).toBe(42);
       expect(bookConfig.config?.location).toBe(location);
       expect(bookConfig.config?.xpointer).toBe('/body/DocFragment[9]/body/p[20]');
-
-      await store.completeDownloadSections([]);
-      await vi.waitFor(() => expect(bookData.pushBookData).toHaveBeenCalledTimes(3));
-      expect(requests).toHaveLength(1);
-    });
-
-    test.each([
-      'network',
-      'server',
-    ] as const)('retries a failed publication without saving unchanged packs again (%s)', async (failure) => {
-      auth.getUserID.mockResolvedValue('test-user');
-      auth.getAccessToken.mockResolvedValue('test-token');
-      const requests: { configs: Partial<BookConfig>[] }[] = [];
-      vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
-        requests.push(JSON.parse(String(init.body)));
-        if (requests.length === 1) {
-          if (failure === 'network') throw new Error('Offline');
-          return Response.json({ error: 'Unavailable' }, { status: 503 });
-        }
-        return Response.json({ configs: [], books: [], notes: [] });
-      });
-      const store = await openWith(`hash-retry-${failure}`, { webdav: [], readest: [] });
-      bookData.pushBookData.mockImplementationOnce(async (...args: unknown[]) => {
-        const listings = args[3] as Map<string, Set<string> | null>;
-        listings.set('webdav', new Set(['1-a.mp3', '1-a.json']));
-        return 1;
-      });
-      await store.completeDownloadSections([]);
-      await vi.waitFor(() => expect(requests).toHaveLength(1));
-
-      await store.completeDownloadSections([]);
-      await vi.waitFor(() => expect(requests).toHaveLength(2));
-      expect(requests[1]).toEqual(requests[0]);
-      expect(requests[1]?.configs).toEqual([
-        {
-          bookHash: `hash-retry-${failure}`,
-          metaHash: 'meta-rec4',
-          ttsPacks: { webdav: ['1-a.mp3'], readest: [] },
-          updatedAt: 0,
-        },
-      ]);
-      expect(appService.saveBookConfig).toHaveBeenCalledTimes(1);
-      expect(bookConfig.config?.updatedAt).toBe(42);
-
-      await store.completeDownloadSections([]);
-      await vi.waitFor(() => expect(bookData.pushBookData).toHaveBeenCalledTimes(4));
-      expect(requests).toHaveLength(2);
-    });
-
-    test('retries the latest saved record after Book Data destinations are disabled', async () => {
-      auth.getUserID.mockResolvedValue('test-user');
-      auth.getAccessToken.mockResolvedValue('test-token');
-      const requests: { configs: Partial<BookConfig>[] }[] = [];
-      vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
-        requests.push(JSON.parse(String(init.body)));
-        if (requests.length === 1) throw new Error('Offline');
-        return Response.json({ configs: [], books: [], notes: [] });
-      });
-      const hash = 'hash-retry-without-destinations';
-      const store = await openWith(hash, { webdav: [], readest: [] });
-      bookData.pushBookData.mockImplementationOnce(async (...args: unknown[]) => {
-        const listings = args[3] as Map<string, Set<string> | null>;
-        listings.set('webdav', new Set(['1-a.mp3', '1-a.json']));
-        return 1;
-      });
-      await store.completeDownloadSections([]);
-      await vi.waitFor(() => expect(requests).toHaveLength(1));
-
-      bookConfig.settings.syncCategories = { book_data: false };
-      bookData.getBookDataDestinations.mockResolvedValue([]);
-      bookConfig.config = {
-        ...bookConfig.config,
-        ttsPacks: { webdav: ['1-a.mp3'], readest: ['2-b.mp3'] },
-      };
-      await store.completeDownloadSections([]);
-      await vi.waitFor(() => expect(requests).toHaveLength(2));
-      expect(requests[1]?.configs).toEqual([
-        {
-          bookHash: hash,
-          metaHash: 'meta-rec4',
-          ttsPacks: { webdav: ['1-a.mp3'], readest: ['2-b.mp3'] },
-          updatedAt: 0,
-        },
-      ]);
-      expect(bookData.pushBookData).toHaveBeenCalledTimes(2);
-      expect(appService.saveBookConfig).toHaveBeenCalledTimes(1);
-      expect(bookConfig.config.updatedAt).toBe(42);
-
-      bookData.getBookDataDestinations.mockClear();
-      await store.completeDownloadSections([]);
-      await vi.waitFor(() => expect(bookData.getBookDataDestinations).toHaveBeenCalled());
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(requests).toHaveLength(2);
+      expect(requests).toHaveLength(0);
     });
 
     test.each([

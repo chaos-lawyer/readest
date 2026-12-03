@@ -147,10 +147,10 @@ describe('TTSVoicesPage', () => {
     expect(TTSUtils.getDefaultVoice('en')?.voiceId).toBe('en-GB-RyanNeural');
   });
 
-  it('a voice the plan lacks can be previewed but leads to the plans to be chosen', async () => {
+  it('a disabled Readest voice cannot be chosen and does not navigate to plans in local-only build', async () => {
     renderPage();
     fireEvent.click(await screen.findByText('Ethan'));
-    expect(state.push).toHaveBeenCalledWith(expect.stringMatching(/^\/user/));
+    expect(state.push).not.toHaveBeenCalled();
     expect(TTSUtils.getDefaultVoice('en')).toBeNull();
     fireEvent.click(screen.getByLabelText('Preview Ethan'));
     await waitFor(() => expect(state.play).toHaveBeenCalled());
@@ -186,11 +186,11 @@ describe('TTSVoicesPage', () => {
     });
   });
 
-  it('a signed-out reader is sent to sign in to preview Readest Voice, not other engines', async () => {
+  it('a signed-out reader cannot preview Readest Voice (no login redirect in local-only build), but can preview other engines', async () => {
     state.user = null;
     renderPage();
     fireEvent.click(await screen.findByLabelText('Preview Heart'));
-    expect(state.push).toHaveBeenCalledWith(expect.stringMatching(/^\/auth/));
+    expect(state.push).not.toHaveBeenCalled();
     expect(state.play).not.toHaveBeenCalled();
     fireEvent.click(screen.getByLabelText('Preview Ryan'));
     await waitFor(() => expect(state.play).toHaveBeenCalled());

@@ -27,15 +27,17 @@ beforeEach(() => clearSettings());
 afterEach(() => clearSettings());
 
 describe('isSyncCategoryEnabled', () => {
-  test('defaults to true when settings are not loaded yet', () => {
-    expect(isSyncCategoryEnabled('book')).toBe(true);
+  test('defaults to true for non-Readest-gated categories when settings are not loaded yet', () => {
+    expect(isSyncCategoryEnabled('book')).toBe(false);
     expect(isSyncCategoryEnabled('dictionary')).toBe(true);
+    expect(isSyncCategoryEnabled('settings')).toBe(true);
   });
 
-  test('defaults to true when syncCategories map is missing', () => {
+  test('defaults to true for non-Readest-gated categories when syncCategories map is missing', () => {
     setSettings({});
-    expect(isSyncCategoryEnabled('book')).toBe(true);
+    expect(isSyncCategoryEnabled('book')).toBe(false);
     expect(isSyncCategoryEnabled('opds_catalog')).toBe(true);
+    expect(isSyncCategoryEnabled('dictionary')).toBe(true);
   });
 
   test('returns true when category is explicitly true', () => {
@@ -46,8 +48,8 @@ describe('isSyncCategoryEnabled', () => {
   test('returns false only when category is explicitly false', () => {
     setSettings({ syncCategories: { dictionary: false } });
     expect(isSyncCategoryEnabled('dictionary')).toBe(false);
-    // Other unset categories still default to true.
-    expect(isSyncCategoryEnabled('font')).toBe(true);
+    // Other unset non-Readest-gated categories still default to true.
+    expect(isSyncCategoryEnabled('opds_catalog')).toBe(true);
   });
 
   describe('book_data', () => {
@@ -79,14 +81,14 @@ describe('isSyncCategoryEnabled', () => {
       expect(isSyncCategoryEnabled('note')).toBe(false);
     });
 
-    test('fonts follow the file provider while Readest Cloud is off (#7793)', () => {
+    test('fonts stay gated off while Readest Cloud is disabled (#7793)', () => {
       setSettings({ webdav: { enabled: true } } as Partial<SystemSettings>);
       expect(isSyncCategoryEnabled('font')).toBe(false);
       setSettings({
         readestCloud: { enabled: true },
         webdav: { enabled: true },
       } as Partial<SystemSettings>);
-      expect(isSyncCategoryEnabled('font')).toBe(true);
+      expect(isSyncCategoryEnabled('font')).toBe(false);
     });
 
     test('legacy plural/singular aliases are gated too', () => {
@@ -114,14 +116,14 @@ describe('isSyncCategoryEnabled', () => {
       expect(isSyncCategoryEnabled('progress')).toBe(false);
     });
 
-    test('no gating when readest is the provider', () => {
+    test('book/progress/note remain gated off even when no third-party provider is enabled (Readest Cloud disabled)', () => {
       setSettings({
         webdav: { enabled: false },
         googleDrive: { enabled: false },
       } as Partial<SystemSettings>);
-      expect(isSyncCategoryEnabled('book')).toBe(true);
-      expect(isSyncCategoryEnabled('progress')).toBe(true);
-      expect(isSyncCategoryEnabled('note')).toBe(true);
+      expect(isSyncCategoryEnabled('book')).toBe(false);
+      expect(isSyncCategoryEnabled('progress')).toBe(false);
+      expect(isSyncCategoryEnabled('note')).toBe(false);
     });
   });
 
@@ -224,14 +226,14 @@ describe('isSyncCategoryEnabled', () => {
   });
 
   describe('provider gating with multiple providers', () => {
-    test('native book channels stay on when Readest Cloud runs alongside Drive', () => {
+    test('native book channels stay gated off even when readestCloud.enabled is true alongside Drive', () => {
       setSettings({
         readestCloud: { enabled: true },
         googleDrive: { enabled: true },
       } as Partial<SystemSettings>);
-      expect(isSyncCategoryEnabled('book')).toBe(true);
-      expect(isSyncCategoryEnabled('progress')).toBe(true);
-      expect(isSyncCategoryEnabled('note')).toBe(true);
+      expect(isSyncCategoryEnabled('book')).toBe(false);
+      expect(isSyncCategoryEnabled('progress')).toBe(false);
+      expect(isSyncCategoryEnabled('note')).toBe(false);
     });
 
     test('native book channels gate off when Readest Cloud is unchecked', () => {

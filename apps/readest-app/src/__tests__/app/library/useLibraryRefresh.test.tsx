@@ -87,18 +87,18 @@ for (const [stage, fullRefresh] of [false, true].entries()) {
       expect(h.pull).toHaveBeenCalledWith(fullRefresh, true);
     });
 
-    it('prompts for sign-in when the only file backend is paused by the plan gate', async () => {
+    it('refreshes enabled file backend without a paid plan', async () => {
       setCachedUserPlan('free');
       const settings = useSettingsStore.getState().settings;
       useSettingsStore.setState({
         settings: { ...settings, webdav: { ...settings.webdav, enabled: true } },
       });
       await refresh();
-      expect(h.login).toHaveBeenCalledWith(h.router);
-      expect(h.pull).not.toHaveBeenCalled();
+      expect(h.login).not.toHaveBeenCalled();
+      expect(h.pull).toHaveBeenCalledWith(fullRefresh, true);
     });
 
-    it('refreshes OPDS even when a configured file backend is paused', async () => {
+    it('refreshes OPDS even when a configured file backend is enabled on a free plan', async () => {
       setCachedUserPlan('free');
       const settings = useSettingsStore.getState().settings;
       useSettingsStore.setState({
@@ -124,15 +124,15 @@ for (const [stage, fullRefresh] of [false, true].entries()) {
       expect(h.abs).toHaveBeenCalledOnce();
     });
 
-    it('prompts for sign-in when no external sources are configured', async () => {
+    it('does nothing when no external sources are configured', async () => {
       await refresh();
-      expect(h.login).toHaveBeenCalledWith(h.router);
+      expect(h.login).not.toHaveBeenCalled();
       expect(h.pull).not.toHaveBeenCalled();
       expect(h.opds).not.toHaveBeenCalled();
       expect(h.abs).not.toHaveBeenCalled();
     });
 
-    it('ignores disabled and deleted sources when deciding whether to prompt', async () => {
+    it('ignores disabled and deleted sources and skips refresh', async () => {
       useSettingsStore.getState().settings.opdsCatalogs = [
         { id: 'off', name: 'Off', url: 'https://books.example', disabled: true },
         { id: 'gone', name: 'Gone', url: 'https://books.example', deletedAt: 1 },
@@ -142,11 +142,16 @@ for (const [stage, fullRefresh] of [false, true].entries()) {
         { id: 'gone', name: 'Gone', url: 'https://audio.example', deletedAt: 1 },
       ];
       await refresh();
-      expect(h.login).toHaveBeenCalledOnce();
+      expect(h.login).not.toHaveBeenCalled();
+      expect(h.pull).not.toHaveBeenCalled();
+      expect(h.opds).not.toHaveBeenCalled();
+      expect(h.abs).not.toHaveBeenCalled();
     });
 
-    it('keeps signed-in cloud refresh and waits for source checks to finish', async () => {
-      h.user = { id: 'test-user' };
+    it('waits for configured external source checks to finish', async () => {
+      useSettingsStore.getState().settings.opdsCatalogs = [
+        { id: 'opds', name: 'Books', url: 'https://books.example/opds', autoDownload: true },
+      ];
       let finishOPDS!: () => void;
       h.opds.mockImplementationOnce(
         () =>

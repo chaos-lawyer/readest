@@ -225,46 +225,74 @@ const baseFont = (overrides: Partial<CustomFont> = {}): CustomFont => ({
 });
 
 describe('queueReplicaBinaryDownload', () => {
-  test('queues the record files for download from the cloud', async () => {
+  test('queues the record files for download for non-Readest-gated categories', async () => {
+    mockIsReady.mockReturnValue(true);
+    mockQueueReplicaDownload.mockReturnValue('t-download');
+
+    const result = await queueReplicaBinaryDownload('dictionary', baseDict());
+
+    expect(result).toBe('t-download');
+    expect(mockQueueReplicaDownload).toHaveBeenCalledWith(
+      'dictionary',
+      'content-hash-abc',
+      'Webster',
+      [
+        { logical: 'webster.mdx', lfp: 'bundle-dir/webster.mdx', byteSize: 0 },
+        { logical: 'webster.mdd', lfp: 'bundle-dir/webster.mdd', byteSize: 0 },
+      ],
+      'Dictionaries',
+    );
+  });
+
+  test('no-ops for font because Readest Cloud is disabled', async () => {
     mockIsReady.mockReturnValue(true);
     mockQueueReplicaDownload.mockReturnValue('t-download');
 
     const result = await queueReplicaBinaryDownload('font', baseFont());
 
-    expect(result).toBe('t-download');
-    expect(mockQueueReplicaDownload).toHaveBeenCalledWith(
-      'font',
-      'font-hash',
-      'Inter Regular',
-      [{ logical: 'Inter-Regular.ttf', lfp: 'font-bundle/Inter-Regular.ttf', byteSize: 1234 }],
-      'Fonts',
-    );
+    expect(result).toBe(null);
+    expect(mockQueueReplicaDownload).not.toHaveBeenCalled();
   });
 
   test('no-ops when user is not authenticated', async () => {
     mockIsReady.mockReturnValue(true);
     mockGetAccessToken.mockResolvedValue(null);
-    expect(await queueReplicaBinaryDownload('font', baseFont())).toBe(null);
+    expect(await queueReplicaBinaryDownload('dictionary', baseDict())).toBe(null);
     expect(mockQueueReplicaDownload).not.toHaveBeenCalled();
   });
 });
 
 describe('queueReplicaBinaryDelete', () => {
-  test('queues the record files for deletion from the cloud', async () => {
+  test('queues the record files for deletion for non-Readest-gated categories', async () => {
+    mockIsReady.mockReturnValue(true);
+    mockQueueReplicaDelete.mockReturnValue('t-delete');
+
+    const result = await queueReplicaBinaryDelete('dictionary', baseDict());
+
+    expect(result).toBe('t-delete');
+    expect(mockQueueReplicaDelete).toHaveBeenCalledWith(
+      'dictionary',
+      'content-hash-abc',
+      'Webster',
+      ['webster.mdx', 'webster.mdd'],
+    );
+  });
+
+  test('no-ops for font because Readest Cloud is disabled', async () => {
     mockIsReady.mockReturnValue(true);
     mockQueueReplicaDelete.mockReturnValue('t-delete');
 
     const result = await queueReplicaBinaryDelete('font', baseFont());
 
-    expect(result).toBe('t-delete');
-    expect(mockQueueReplicaDelete).toHaveBeenCalledWith('font', 'font-hash', 'Inter Regular', [
-      'Inter-Regular.ttf',
-    ]);
+    expect(result).toBe(null);
+    expect(mockQueueReplicaDelete).not.toHaveBeenCalled();
   });
 
   test('no-ops for a legacy record without contentId', async () => {
     mockIsReady.mockReturnValue(true);
-    expect(await queueReplicaBinaryDelete('font', baseFont({ contentId: undefined }))).toBe(null);
+    expect(await queueReplicaBinaryDelete('dictionary', baseDict({ contentId: undefined }))).toBe(
+      null,
+    );
     expect(mockQueueReplicaDelete).not.toHaveBeenCalled();
   });
 });

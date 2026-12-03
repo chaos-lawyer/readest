@@ -224,17 +224,16 @@ describe('useReplicaPull', () => {
 
     // Settings still gets its own `replicaPullAndApply` call (the
     // `dictionaryPullCount`-style counter approach is what asserts the
-    // ordering elsewhere). The pullMany path collapses dictionary +
-    // font + texture into a single round-trip with the since=null
-    // override applied uniformly.
+    // ordering elsewhere). The pullMany path collapses eligible kinds
+    // (dictionary + texture; font is Readest-Cloud-gated and excluded in
+    // local-only build) into a single round-trip with since=null.
     expect(managerMock.pullMany).toHaveBeenCalledTimes(1);
     const [batchedKinds, batchedOpts] = managerMock.pullMany.mock.calls[0]!;
-    expect([...batchedKinds].sort()).toEqual(['dictionary', 'font', 'texture']);
+    expect([...batchedKinds].sort()).toEqual(['dictionary', 'texture']);
     expect(batchedOpts).toEqual({ since: null });
-    // pullSpy is `replicaPullAndApply`; expect 1 invocation per kind
-    // (settings + the three from the batch) all running through the
-    // apply path.
-    expect(pullSpy).toHaveBeenCalledTimes(4);
+    // pullSpy is `replicaPullAndApply`; expect 1 invocation per eligible kind
+    // (settings + dictionary + texture) all running through the apply path.
+    expect(pullSpy).toHaveBeenCalledTimes(3);
   });
 
   test('skips when appService is null', () => {

@@ -52,6 +52,17 @@ if (typeof Blob !== 'undefined' && !Blob.prototype.stream) {
   } as Blob['stream'];
 }
 
+// Under Node 22 + jsdom, Response.prototype.blob() returns Node's native Blob,
+// which jsdom's Blob/File constructor does not recognize (turning it into "[object Blob]").
+if (typeof Response !== 'undefined' && typeof Blob !== 'undefined') {
+  const origBlob = Response.prototype.blob;
+  Response.prototype.blob = async function (this: Response) {
+    const b = await origBlob.call(this);
+    if (b instanceof Blob) return b;
+    return new Blob([await b.arrayBuffer()], { type: b.type });
+  };
+}
+
 // matchMedia mock
 if (typeof window !== 'undefined' && !window.matchMedia) {
   window.matchMedia = (query: string) =>

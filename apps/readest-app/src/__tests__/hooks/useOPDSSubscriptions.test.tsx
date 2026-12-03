@@ -135,7 +135,7 @@ describe('useOPDSSubscriptions', () => {
     );
   });
 
-  test('queues a cloud upload for a new book when Books sync is on', async () => {
+  test('does NOT queue a Readest Cloud upload in local-only build even when Books sync is on', async () => {
     vi.useFakeTimers();
     try {
       currentUser = { id: 'user-1' };
@@ -153,7 +153,7 @@ describe('useOPDSSubscriptions', () => {
         vi.advanceTimersByTime(3000);
       });
 
-      expect(mockedQueueUpload).toHaveBeenCalledWith(book);
+      expect(mockedQueueUpload).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }

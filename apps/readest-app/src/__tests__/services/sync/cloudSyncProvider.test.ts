@@ -41,10 +41,10 @@ beforeEach(() => {
 });
 
 describe('resolveCloudSyncGate', () => {
-  test('readest is never paused, even when cloud sync is disallowed', () => {
+  test('readest is always disabled and never paused, even when cloud sync is disallowed', () => {
     vi.mocked(isCloudSyncAllowed).mockReturnValue(false);
     expect(resolveCloudSyncGate(makeSettings(), 'free')).toEqual({
-      readest: true,
+      readest: false,
       backends: [],
       paused: false,
     });
@@ -130,8 +130,8 @@ describe('applySyncBooksAutoEnable (upgrade migration for already-enabled provid
 });
 
 describe('isReadestCloudStorageActive', () => {
-  test('true when readest is the derived provider', () => {
-    expect(isReadestCloudStorageActive(makeSettings())).toBe(true);
+  test('false even when no third-party provider is selected (Readest Cloud disabled)', () => {
+    expect(isReadestCloudStorageActive(makeSettings())).toBe(false);
   });
 
   test('false when a third-party provider is selected', () => {
@@ -192,40 +192,40 @@ describe('getEnabledFileSyncBackends', () => {
   });
 });
 
-describe('isReadestCloudEnabled (derived default)', () => {
-  test('absent field with no third-party enabled means Readest Cloud is on', () => {
-    expect(isReadestCloudEnabled(s({}))).toBe(true);
+describe('isReadestCloudEnabled (disabled in local-only build)', () => {
+  test('absent field with no third-party enabled still returns false', () => {
+    expect(isReadestCloudEnabled(s({}))).toBe(false);
   });
 
-  test('absent field with a third-party enabled means Readest Cloud is off (legacy exclusive)', () => {
+  test('absent field with a third-party enabled returns false', () => {
     expect(isReadestCloudEnabled(s({ googleDrive: { enabled: true } as never }))).toBe(false);
   });
 
-  test('explicit true wins over an enabled third-party provider', () => {
+  test('explicit true still returns false in local-only build', () => {
     const settings = s({
       googleDrive: { enabled: true } as never,
       readestCloud: { enabled: true },
     });
-    expect(isReadestCloudEnabled(settings)).toBe(true);
+    expect(isReadestCloudEnabled(settings)).toBe(false);
   });
 
-  test('explicit false wins when nothing else is enabled', () => {
+  test('explicit false returns false', () => {
     expect(isReadestCloudEnabled(s({ readestCloud: { enabled: false } }))).toBe(false);
   });
 });
 
 describe('getCloudSyncProviders', () => {
-  test('returns readest alone by default', () => {
-    expect(getCloudSyncProviders(s({}))).toEqual(['readest']);
+  test('returns empty list by default when Readest Cloud is disabled', () => {
+    expect(getCloudSyncProviders(s({}))).toEqual([]);
   });
 
-  test('returns readest plus every enabled backend in fixed order', () => {
+  test('returns every enabled backend in fixed order without readest', () => {
     const settings = s({
       readestCloud: { enabled: true },
       onedrive: { enabled: true } as never,
       webdav: { enabled: true } as never,
     });
-    expect(getCloudSyncProviders(settings)).toEqual(['readest', 'webdav', 'onedrive']);
+    expect(getCloudSyncProviders(settings)).toEqual(['webdav', 'onedrive']);
   });
 
   test('returns an empty list when everything is off', () => {
@@ -233,14 +233,14 @@ describe('getCloudSyncProviders', () => {
   });
 });
 
-describe('resolveCloudSyncGate (readest + backends together)', () => {
-  test('reports readest and backends together', () => {
+describe('resolveCloudSyncGate (readest disabled + backends)', () => {
+  test('reports readest as false alongside enabled backends', () => {
     const settings = s({
       readestCloud: { enabled: true },
       googleDrive: { enabled: true } as never,
     });
     const gate = resolveCloudSyncGate(settings, 'pro');
-    expect(gate).toEqual({ readest: true, backends: ['gdrive'], paused: false });
+    expect(gate).toEqual({ readest: false, backends: ['gdrive'], paused: false });
   });
 
   test('pauses every backend at once on a plan without cloud sync', () => {
@@ -251,18 +251,17 @@ describe('resolveCloudSyncGate (readest + backends together)', () => {
       webdav: { enabled: true } as never,
     });
     const gate = resolveCloudSyncGate(settings, 'free');
-    // Readest Cloud keeps running because the user asked for it, not as a fallback.
-    expect(gate.readest).toBe(true);
+    expect(gate.readest).toBe(false);
     expect(gate.backends).toEqual(['webdav', 'gdrive']);
     expect(gate.paused).toBe(true);
     expect(getActiveFileSyncBackends(settings, 'free')).toEqual([]);
   });
 });
 
-describe('isReadestCloudStorageActive (follows the flag, not exclusivity)', () => {
-  test('follows the Readest Cloud flag, not the absence of third-party providers', () => {
+describe('isReadestCloudStorageActive (always false in local-only build)', () => {
+  test('returns false regardless of the readestCloud flag', () => {
     const both = s({ readestCloud: { enabled: true }, webdav: { enabled: true } as never });
-    expect(isReadestCloudStorageActive(both)).toBe(true);
+    expect(isReadestCloudStorageActive(both)).toBe(false);
     const off = s({ readestCloud: { enabled: false }, webdav: { enabled: true } as never });
     expect(isReadestCloudStorageActive(off)).toBe(false);
   });

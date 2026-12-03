@@ -172,7 +172,7 @@ describe('navigateToReader', () => {
 });
 
 describe('navigateToLogin', () => {
-  test('navigates to /auth with redirect from current path', () => {
+  test('is a no-op in local-only build', () => {
     Object.defineProperty(window, 'location', {
       value: { pathname: '/library', search: '?q=test' },
       writable: true,
@@ -181,12 +181,10 @@ describe('navigateToLogin', () => {
     const router = mockRouter();
     navigateToLogin(router);
 
-    const url = router.push.mock.calls[0]![0] as string;
-    expect(url).toContain('/auth?redirect=');
-    expect(url).toContain(encodeURIComponent('/library?q=test'));
+    expect(router.push).not.toHaveBeenCalled();
   });
 
-  test('uses / as redirect when already on /auth', () => {
+  test('is a no-op even when on /auth', () => {
     Object.defineProperty(window, 'location', {
       value: { pathname: '/auth', search: '' },
       writable: true,
@@ -195,13 +193,12 @@ describe('navigateToLogin', () => {
     const router = mockRouter();
     navigateToLogin(router);
 
-    const url = router.push.mock.calls[0]![0] as string;
-    expect(url).toBe('/auth?redirect=%2F');
+    expect(router.push).not.toHaveBeenCalled();
   });
 });
 
 describe('navigateToProfile', () => {
-  test('navigates to /user with redirect from current path', () => {
+  test('is a no-op in local-only build', () => {
     Object.defineProperty(window, 'location', {
       value: { pathname: '/reader', search: '?ids=book1' },
       writable: true,
@@ -210,10 +207,7 @@ describe('navigateToProfile', () => {
     const router = mockRouter();
     navigateToProfile(router);
 
-    expect(router.push).toHaveBeenCalledWith(
-      `/user?redirect=${encodeURIComponent('/reader?ids=book1')}`,
-    );
-    expect(document.documentElement.getAttribute('data-nav-direction')).toBe('forward');
+    expect(router.push).not.toHaveBeenCalled();
   });
 });
 
