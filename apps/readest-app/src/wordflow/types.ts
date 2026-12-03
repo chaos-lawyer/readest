@@ -41,6 +41,7 @@ export interface WordFlowEntry {
   displayForm: string;
   lemma?: string;
   forms?: string[];
+  exactOnly?: boolean;
   language: 'en';
   status: WordFlowStatus;
   isPhrase: number;
@@ -61,6 +62,7 @@ export interface WordFlowContext {
   entryStableId: string;
   sourceStableId?: string | null;
   sentence: string;
+  matchedForm?: string;
   translation?: string;
   sentenceTranslation?: string;
   sourceTitle?: string;
@@ -101,11 +103,30 @@ export interface WordFlowBackupV5 {
   settings?: Record<string, unknown>;
 }
 
+export interface WordFlowColors {
+  new: string;
+  learning: string;
+  recognized: string;
+  familiar: string;
+  known: string;
+}
+
+export const DEFAULT_WORDFLOW_COLORS: WordFlowColors = {
+  new: 'rgba(59, 130, 246, 0.25)',
+  learning: 'rgba(234, 179, 8, 0.3)',
+  recognized: 'rgba(249, 115, 22, 0.3)',
+  familiar: 'rgba(34, 197, 94, 0.25)',
+  known: 'rgba(148, 163, 184, 0.2)',
+};
+
 export interface WordFlowSettings {
   enabled: boolean;
   highlightNewWords: boolean;
+  lemmaMatchingEnabled: boolean;
   hoverLookupEnabled: boolean;
   hoverDelayMs: number;
+  colors: WordFlowColors;
+  colorPreset: string;
   syncServerEnabled: boolean;
   syncServerUrl: string;
   syncServerApiToken: string;
@@ -117,8 +138,11 @@ export interface WordFlowSettings {
 export const DEFAULT_WORDFLOW_SETTINGS: WordFlowSettings = {
   enabled: true,
   highlightNewWords: true,
+  lemmaMatchingEnabled: true,
   hoverLookupEnabled: true,
   hoverDelayMs: 260,
+  colors: { ...DEFAULT_WORDFLOW_COLORS },
+  colorPreset: 'classic',
   syncServerEnabled: false,
   syncServerUrl: '',
   syncServerApiToken: '',
@@ -129,11 +153,22 @@ export const DEFAULT_WORDFLOW_SETTINGS: WordFlowSettings = {
 
 export interface DictionaryLookupResult {
   word: string;
+  lemma?: string;
+  inflections?: string;
+  resolvedFromLemma?: string;
   translation: string;
   phonetics: WordFlowPhonetics;
   definitions: WordFlowDefinitionItem[];
   provider: string;
   lookupStatus: 'ok' | 'partial' | 'not_found';
+}
+
+export interface EntryMatchResult {
+  entry: WordFlowEntry | null;
+  matchType: 'exact' | 'lemma' | 'family' | 'none';
+  queriedTerm: string;
+  matchedTerm: string;
+  suggestedLemma: string;
 }
 
 export interface LookupAnchorRect {

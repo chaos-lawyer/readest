@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  areSameWordFamily,
+  expandInflectedForms,
+  extractLemmaFromDictText,
+  resolveCanonicalLemma,
+} from '@/wordflow/lemmatizer';
+import {
   extractSentenceFromNode,
   isEnglishPhrase,
   normalizeTerm,
@@ -7,13 +13,14 @@ import {
 } from '@/wordflow/normalization';
 import { normalizeDefinitionItems } from '@/wordflow/dictionary';
 import { attachWordFlowToDocument, detachWordFlowFromDocument } from '@/wordflow/highlighter';
-import { useWordFlowStore } from '@/wordflow/store';
+import { buildStatusMaps, resolveTermStatus, useWordFlowStore } from '@/wordflow/store';
 import {
   buildSyncServerHeaders,
+  fetchServerColors,
   normalizeSyncServerUrl,
   testSyncServerConnection,
 } from '@/wordflow/syncServer';
-import { WF_STATUS } from '@/wordflow/types';
+import { WF_STATUS, type WordFlowEntry } from '@/wordflow/types';
 
 describe('WordFlow Readest module', () => {
   it('normalizes terms, detects English phrases, and hashes consistently', () => {
@@ -108,6 +115,34 @@ describe('WordFlow Readest module', () => {
     fetchSpy.mockRestore();
   });
 
+  it('fetches server-managed vocabulary level colors via /v1/colors', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          preset: 'editorial',
+          updatedAt: 123456,
+          rgba: {
+            new: 'rgba(91, 127, 166, 0.22)',
+            learning: 'rgba(217, 119, 6, 0.26)',
+            recognized: 'rgba(194, 106, 74, 0.26)',
+            familiar: 'rgba(61, 139, 110, 0.22)',
+            known: 'rgba(140, 133, 123, 0.18)',
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+
+    const res = await fetchServerColors({
+      url: 'https://wf.example.com',
+      apiToken: 'tok',
+    });
+    expect(res?.preset).toBe('editorial');
+    expect(res?.colors.learning).toBe('rgba(217, 119, 6, 0.26)');
+    fetchSpy.mockRestore();
+  });
+
   it('normalizes NAS/extension meaning-style and FreeDictionary definitions safely', () => {
     const normalized = normalizeDefinitionItems([
       { partOfSpeech: 'n.', domain: '[计]', meaning: '缓冲区' },
@@ -120,5 +155,131 @@ describe('WordFlow Readest module', () => {
       { partOfSpeech: 'verb', domain: '', texts: ['to run', 'to operate'] },
       { partOfSpeech: '', domain: '', texts: ['plain text definition'] },
     ]);
+  });
+
+  it('lemmatizes regular/irregular inflections and protects ambiguous/non-inflected words', () => {
+    expect(resolveCanonicalLemma('running')).toBe('run');
+    expect(resolveCanonicalLemma('stopped')).toBe('stop');
+    expect(resolveCanonicalLemma('making')).toBe('make');
+    expect(resolveCanonicalLemma('studied')).toBe('study');
+    expect(resolveCanonicalLemma('went')).toBe('go');
+    expect(resolveCanonicalLemma('children')).toBe('child');
+    expect(resolveCanonicalLemma("children's")).toBe('child');
+    expect(resolveCanonicalLemma('better')).toBe('good');
+    expect(resolveCanonicalLemma("it's")).toBe("it's");
+    expect(resolveCanonicalLemma('news')).toBe('news');
+    expect(resolveCanonicalLemma('building')).toBe('building');
+    expect(resolveCanonicalLemma('left')).toBe('left');
+    expect(extractLemmaFromDictText('原型: failed 是 fail 的过去式', 'failed')).toBe('fail');
+    expect(expandInflectedForms('go')).toContain('went');
+    expect(areSameWordFamily('run', 'running')).toBe(true);
+  });
+
+  it('resolves inflected word statuses in chapter DOM with exact-first and lemma-fallback', () => {
+    const now = Date.now();
+    const entries: WordFlowEntry[] = [
+      {
+        stableId: 'entry:develop',
+        normalizedTerm: 'develop',
+        displayForm: 'develop',
+        lemma: 'develop',
+        language: 'en',
+        status: WF_STATUS.KNOWN,
+        isPhrase: 0,
+        createdAt: now,
+        updatedAt: now,
+        lastSeenAt: now,
+      },
+      {
+        stableId: 'entry:go',
+        normalizedTerm: 'go',
+        displayForm: 'go',
+        lemma: 'go',
+        language: 'en',
+        status: WF_STATUS.FAMILIAR,
+        isPhrase: 0,
+        createdAt: now,
+        updatedAt: now,
+        lastSeenAt: now,
+      },
+      {
+        stableId: 'entry:build',
+        normalizedTerm: 'build',
+        displayForm: 'build',
+        lemma: 'build',
+        language: 'en',
+        status: WF_STATUS.KNOWN,
+        isPhrase: 0,
+        createdAt: now,
+        updatedAt: now,
+        lastSeenAt: now,
+      },
+      {
+        stableId: 'entry:building',
+        normalizedTerm: 'building',
+        displayForm: 'building',
+        lemma: 'building',
+        exactOnly: true,
+        language: 'en',
+        status: WF_STATUS.LEARNING,
+        isPhrase: 0,
+        createdAt: now,
+        updatedAt: now,
+        lastSeenAt: now,
+      },
+      {
+        stableId: 'entry:studied',
+        normalizedTerm: 'studied',
+        displayForm: 'studied',
+        lemma: 'study',
+        language: 'en',
+        status: WF_STATUS.RECOGNIZED,
+        isPhrase: 0,
+        createdAt: now,
+        updatedAt: now,
+        lastSeenAt: now,
+      },
+    ];
+
+    const { statusMap, lemmaStatusMap } = buildStatusMaps(entries);
+    expect(resolveTermStatus('developed', statusMap, lemmaStatusMap, true)).toBe(WF_STATUS.KNOWN);
+    expect(resolveTermStatus('went', statusMap, lemmaStatusMap, true)).toBe(WF_STATUS.FAMILIAR);
+    expect(resolveTermStatus('building', statusMap, lemmaStatusMap, true)).toBe(WF_STATUS.LEARNING);
+    expect(resolveTermStatus('studying', statusMap, lemmaStatusMap, true)).toBe(
+      WF_STATUS.RECOGNIZED,
+    );
+    expect(resolveTermStatus('developed', statusMap, lemmaStatusMap, false)).toBe(
+      WF_STATUS.UNSAVED_NEW,
+    );
+
+    const doc = document.implementation.createHTMLDocument('chapter-lemma');
+    doc.body.innerHTML = '<p>They developed a building and went studying.</p>';
+
+    useWordFlowStore.setState({
+      initialized: true,
+      settings: {
+        ...useWordFlowStore.getState().settings,
+        enabled: true,
+        highlightNewWords: true,
+        lemmaMatchingEnabled: true,
+      },
+      statusMap,
+      lemmaStatusMap,
+      activeLookup: null,
+    });
+
+    attachWordFlowToDocument(doc, { bookKey: 'book-2', bookTitle: 'Lemma Book' });
+    const byTerm = new Map(
+      Array.from(doc.body.querySelectorAll<HTMLElement>('.wf-word')).map((el) => [
+        el.dataset['wfTerm'],
+        Number(el.dataset['wfStatus']),
+      ]),
+    );
+    expect(byTerm.get('developed')).toBe(WF_STATUS.KNOWN);
+    expect(byTerm.get('building')).toBe(WF_STATUS.LEARNING);
+    expect(byTerm.get('went')).toBe(WF_STATUS.FAMILIAR);
+    expect(byTerm.get('studying')).toBe(WF_STATUS.RECOGNIZED);
+
+    detachWordFlowFromDocument(doc);
   });
 });

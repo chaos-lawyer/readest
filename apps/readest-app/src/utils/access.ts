@@ -5,7 +5,6 @@ import {
   DEFAULT_DAILY_TRANSLATION_QUOTA,
   DEFAULT_DAILY_TTS_QUOTA,
   DEFAULT_STORAGE_QUOTA,
-  FREE_PLAN_DEVICE_LIMIT,
 } from '@/services/constants';
 import { isWebAppPlatform } from '@/services/environment';
 import { getDailyUsage } from '@/services/translators/dailyUsage';
@@ -48,8 +47,7 @@ export const getUserProfilePlan = (token: string): UserPlan => {
  */
 export const EMAIL_IN_PLANS: readonly UserPlan[] = ['plus', 'pro', 'purchase'];
 
-export const isEmailInPlan = (plan: UserPlan, customizationPurchased: boolean): boolean =>
-  isCustomizationAllowed(plan, customizationPurchased);
+export const isEmailInPlan = (_plan: UserPlan, _customizationPurchased: boolean): boolean => false;
 
 /**
  * Plans that include third-party cloud sync (WebDAV / Google Drive): any paid
@@ -196,29 +194,21 @@ export const isSelfHosted = (): boolean =>
  * The single gate for premium features: a self-hosted deployment, a paid
  * subscription, or the Full Customization unlock bought outright.
  */
-export const isCustomizationAllowed = (plan: UserPlan, customizationPurchased: boolean): boolean =>
-  isSelfHosted() || customizationPurchased || PREMIUM_PLANS.includes(plan);
+export const isCustomizationAllowed = (
+  _plan: UserPlan,
+  _customizationPurchased: boolean,
+): boolean => true;
 
 /**
- * How many devices the account may sign in to sync on: three on the Free
- * plan, or null for no limit, which is every other plan, any purchase and a
- * self-hosted deployment.
+ * How many devices the account may sign in to sync on: unlimited.
  */
-export const getDeviceLimit = (token: string): number | null =>
-  isSelfHosted() || getUserProfilePlan(token) !== 'free' || getCustomizationPurchased(token)
-    ? null
-    : FREE_PLAN_DEVICE_LIMIT;
+export const getDeviceLimit = (_token: string): number | null => null;
 
 /**
- * Custom translators (the user's own OpenAI-compatible LLM or DeepL key) are a
- * premium feature. Requests go straight from the device, so this is a
- * client-side gate, like the TTS cache. It reads the session token directly so
- * a reader window never sees a premium user as free while the plan loads.
+ * Custom translators (the user's own OpenAI-compatible LLM or DeepL key) are
+ * unlocked for local/self-hosted use without login or subscription.
  */
-export const isCustomTranslatorAllowed = (token: string | null | undefined): boolean =>
-  token
-    ? isCustomizationAllowed(getUserProfilePlan(token), getCustomizationPurchased(token))
-    : isSelfHosted();
+export const isCustomTranslatorAllowed = (_token: string | null | undefined): boolean => true;
 
 /**
  * Custom TTS services (the user's own OpenAI-compatible speech endpoint) are
@@ -264,11 +254,10 @@ export const getTranslationQuota = (plan: UserPlan): number => {
  */
 export const TTS_PLANS: readonly UserPlan[] = ['plus', 'pro'];
 
-export const isTTSInPlan = (plan: UserPlan): boolean => TTS_PLANS.includes(plan);
+export const isTTSInPlan = (_plan: UserPlan): boolean => false;
 
-/** A Readest Voice tier: Plus unlocks its voices, Pro unlocks both tiers. */
-export const isVoiceTierInPlan = (tier: 'plus' | 'pro', plan: UserPlan): boolean =>
-  tier === 'plus' ? isTTSInPlan(plan) : plan === 'pro';
+/** A Readest Voice tier: disabled in offline/local-only build. */
+export const isVoiceTierInPlan = (_tier: 'plus' | 'pro', _plan: UserPlan): boolean => false;
 
 export const getTTSQuota = (plan: UserPlan): number => {
   const fixedQuota = parseInt(process.env['TTS_FIXED_QUOTA'] ?? '0');

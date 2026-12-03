@@ -1,6 +1,6 @@
 import { extractSentenceFromNode, isEnglishPhrase, normalizeTerm } from './normalization';
-import { useWordFlowStore } from './store';
-import { WF_STATUS, type LookupAnchorRect, type WordFlowStatus } from './types';
+import { resolveTermStatus, useWordFlowStore } from './store';
+import { DEFAULT_WORDFLOW_COLORS, type LookupAnchorRect, type WordFlowStatus } from './types';
 
 const STYLE_ATTR = 'data-wordflow-style';
 const WORD_CLASS = 'wf-word';
@@ -45,16 +45,16 @@ html[data-wf-enabled="0"] .wf-word {
   cursor: inherit;
 }
 html[data-wf-enabled="1"][data-wf-highlight-new="1"] .wf-word[data-wf-status="0"] {
-  background-color: rgba(59, 130, 246, 0.22);
+  background-color: var(--wf-color-new, rgba(59, 130, 246, 0.25));
 }
 html[data-wf-enabled="1"] .wf-word[data-wf-status="1"] {
-  background-color: rgba(234, 179, 8, 0.32);
+  background-color: var(--wf-color-learning, rgba(234, 179, 8, 0.3));
 }
 html[data-wf-enabled="1"] .wf-word[data-wf-status="2"] {
-  background-color: rgba(249, 115, 22, 0.30);
+  background-color: var(--wf-color-recognized, rgba(249, 115, 22, 0.3));
 }
 html[data-wf-enabled="1"] .wf-word[data-wf-status="3"] {
-  background-color: rgba(34, 197, 94, 0.24);
+  background-color: var(--wf-color-familiar, rgba(34, 197, 94, 0.25));
 }
 html[data-wf-enabled="1"] .wf-word[data-wf-status="4"],
 html[data-wf-enabled="1"] .wf-word[data-wf-status="-1"] {
@@ -81,9 +81,13 @@ function ensureStyleInjected(doc: Document): void {
   (doc.head || doc.documentElement)?.appendChild(style);
 }
 
-function resolveStatus(term: string, statusMap: Map<string, WordFlowStatus>): WordFlowStatus {
-  const status = statusMap.get(term);
-  return status !== undefined ? status : WF_STATUS.UNSAVED_NEW;
+function resolveStatus(
+  term: string,
+  statusMap: Map<string, WordFlowStatus>,
+  lemmaStatusMap: Map<string, WordFlowStatus>,
+  lemmaMatchingEnabled: boolean,
+): WordFlowStatus {
+  return resolveTermStatus(term, statusMap, lemmaStatusMap, lemmaMatchingEnabled);
 }
 
 function syncRootAttributes(doc: Document): void {
@@ -92,9 +96,28 @@ function syncRootAttributes(doc: Document): void {
   if (!root) return;
   root.setAttribute('data-wf-enabled', settings.enabled ? '1' : '0');
   root.setAttribute('data-wf-highlight-new', settings.highlightNewWords ? '1' : '0');
+  const colors = settings.colors || DEFAULT_WORDFLOW_COLORS;
+  root.style.setProperty('--wf-color-new', colors.new || DEFAULT_WORDFLOW_COLORS.new);
+  root.style.setProperty(
+    '--wf-color-learning',
+    colors.learning || DEFAULT_WORDFLOW_COLORS.learning,
+  );
+  root.style.setProperty(
+    '--wf-color-recognized',
+    colors.recognized || DEFAULT_WORDFLOW_COLORS.recognized,
+  );
+  root.style.setProperty(
+    '--wf-color-familiar',
+    colors.familiar || DEFAULT_WORDFLOW_COLORS.familiar,
+  );
 }
 
-function wrapTextNodesInDocument(doc: Document, statusMap: Map<string, WordFlowStatus>): void {
+function wrapTextNodesInDocument(
+  doc: Document,
+  statusMap: Map<string, WordFlowStatus>,
+  lemmaStatusMap: Map<string, WordFlowStatus>,
+  lemmaMatchingEnabled: boolean,
+): void {
   if (!doc.body) return;
   const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
@@ -134,7 +157,9 @@ function wrapTextNodesInDocument(doc: Document, statusMap: Map<string, WordFlowS
       const span = doc.createElement('span');
       span.className = WORD_CLASS;
       span.dataset['wfTerm'] = normalized;
-      span.dataset['wfStatus'] = String(resolveStatus(normalized, statusMap));
+      span.dataset['wfStatus'] = String(
+        resolveStatus(normalized, statusMap, lemmaStatusMap, lemmaMatchingEnabled),
+      );
       span.textContent = wordText;
       fragment.appendChild(span);
 
@@ -150,11 +175,12 @@ function wrapTextNodesInDocument(doc: Document, statusMap: Map<string, WordFlowS
 
 function updateDocumentWordStatuses(doc: Document): void {
   syncRootAttributes(doc);
-  const { settings, statusMap } = useWordFlowStore.getState();
+  const { settings, statusMap, lemmaStatusMap } = useWordFlowStore.getState();
   if (!settings.enabled) return;
+  const lemmaMatchingEnabled = settings.lemmaMatchingEnabled !== false;
 
   if (!doc.body?.querySelector(`.${WORD_CLASS}`)) {
-    wrapTextNodesInDocument(doc, statusMap);
+    wrapTextNodesInDocument(doc, statusMap, lemmaStatusMap, lemmaMatchingEnabled);
     return;
   }
 
@@ -162,7 +188,7 @@ function updateDocumentWordStatuses(doc: Document): void {
   for (const span of spans) {
     const term = span.dataset['wfTerm'] || '';
     if (!term) continue;
-    const nextStatus = String(resolveStatus(term, statusMap));
+    const nextStatus = String(resolveStatus(term, statusMap, lemmaStatusMap, lemmaMatchingEnabled));
     if (span.dataset['wfStatus'] !== nextStatus) {
       span.dataset['wfStatus'] = nextStatus;
     }
@@ -257,7 +283,12 @@ export function attachWordFlowToDocument(
 
   const state = useWordFlowStore.getState();
   if (state.settings.enabled) {
-    wrapTextNodesInDocument(doc, state.statusMap);
+    wrapTextNodesInDocument(
+      doc,
+      state.statusMap,
+      state.lemmaStatusMap,
+      state.settings.lemmaMatchingEnabled !== false,
+    );
   }
 
   let hoveredWordEl: HTMLElement | null = null;

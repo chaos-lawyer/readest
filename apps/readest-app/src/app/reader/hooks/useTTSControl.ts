@@ -458,20 +458,6 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
       setTtsSectionIndex(null);
       return;
     }
-    const handleNeedAuth = () => {
-      eventDispatcher.dispatch('toast', {
-        message: _('Please log in to use advanced TTS features'),
-        type: 'error',
-        timeout: 5000,
-      });
-    };
-    const handleQuotaExceeded = () => {
-      eventDispatcher.dispatch('toast', {
-        message: _('Daily TTS limit reached. Upgrade your plan or try again tomorrow.'),
-        type: 'error',
-        timeout: 5000,
-      });
-    };
 
     const stopPageFollow = () => {
       if (pageFollowTimerRef.current === null) return;
@@ -712,8 +698,6 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
       setTtsSectionIndex(sectionIndex);
     };
 
-    ttsController.addEventListener('tts-need-auth', handleNeedAuth);
-    ttsController.addEventListener('tts-quota-exceeded', handleQuotaExceeded);
     ttsController.addEventListener('tts-highlight-mark', handleHighlightMark);
     ttsController.addEventListener('tts-highlight-word', handleHighlightWord);
     ttsController.addEventListener('tts-position', handlePosition);
@@ -724,8 +708,6 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
     setTtsSectionIndex(ttsController.getSectionIndex());
     return () => {
       stopPageFollow();
-      ttsController.removeEventListener('tts-need-auth', handleNeedAuth);
-      ttsController.removeEventListener('tts-quota-exceeded', handleQuotaExceeded);
       ttsController.removeEventListener('tts-highlight-mark', handleHighlightMark);
       ttsController.removeEventListener('tts-highlight-word', handleHighlightWord);
       ttsController.removeEventListener('tts-position', handlePosition);

@@ -1,9 +1,12 @@
 import { isTauriAppPlatform } from '@/services/environment';
+import { resolveCanonicalLemma } from './lemmatizer';
 import { exportBackupV5, importBackupV5 } from './storage';
 import {
+  DEFAULT_WORDFLOW_COLORS,
   WF_BACKUP_SCHEMA,
   WF_BACKUP_VERSION,
   type WordFlowBackupV5,
+  type WordFlowColors,
   type WordFlowSettings,
 } from './types';
 
@@ -146,9 +149,45 @@ export async function testSyncServerConnection(
   }
 }
 
-export async function syncWithServer(
+export async function fetchServerColors(
   config: SyncServerConfig,
-): Promise<{ syncedAt: string; pushedEntries: number; pulledEntries: number; serverSeq: number }> {
+): Promise<{ preset: string; colors: WordFlowColors; updatedAt: number } | null> {
+  try {
+    const baseUrl = normalizeSyncServerUrl(config.url);
+    const headers = buildSyncServerHeaders(config);
+    const res = await fetchWithTimeout(`${baseUrl}/v1/colors`, { method: 'GET', headers }, 8000);
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      preset?: string;
+      updatedAt?: number;
+      rgba?: Partial<WordFlowColors>;
+    };
+    if (!data?.rgba || typeof data.rgba !== 'object') return null;
+    const colors: WordFlowColors = {
+      new: data.rgba.new || DEFAULT_WORDFLOW_COLORS.new,
+      learning: data.rgba.learning || DEFAULT_WORDFLOW_COLORS.learning,
+      recognized: data.rgba.recognized || DEFAULT_WORDFLOW_COLORS.recognized,
+      familiar: data.rgba.familiar || DEFAULT_WORDFLOW_COLORS.familiar,
+      known: data.rgba.known || DEFAULT_WORDFLOW_COLORS.known,
+    };
+    return {
+      preset: String(data.preset || 'custom'),
+      colors,
+      updatedAt: Number(data.updatedAt) || 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function syncWithServer(config: SyncServerConfig): Promise<{
+  syncedAt: string;
+  pushedEntries: number;
+  pulledEntries: number;
+  serverSeq: number;
+  colors?: WordFlowColors;
+  colorPreset?: string;
+}> {
   const baseUrl = normalizeSyncServerUrl(config.url);
   const headers = buildSyncServerHeaders(config);
   const localBackup = await exportBackupV5();
@@ -180,9 +219,10 @@ export async function syncWithServer(
           .trim()
           .slice(0, 32) || 'en',
       normalizedTerm: norm,
-      lemma: String(e.lemma || ''),
+      lemma: String(e.lemma || (e.isPhrase ? norm : resolveCanonicalLemma(norm))),
       displayForm: String(e.displayForm || norm),
       isPhrase: e.isPhrase ? 1 : 0,
+      exactOnly: Boolean(e.exactOnly),
       forms: Array.isArray(e.forms)
         ? e.forms.map((f) => String(f || '').trim()).filter(Boolean)
         : [],
@@ -320,6 +360,7 @@ export async function syncWithServer(
           displayForm: String(raw['displayForm'] || raw['normalizedTerm']),
           lemma: String(raw['lemma'] || ''),
           forms: Array.isArray(raw['forms']) ? (raw['forms'] as string[]) : [],
+          exactOnly: Boolean(raw['exactOnly']),
           language: 'en',
           status: Number(raw['status'] ?? 1) as WordFlowBackupV5['entries'][number]['status'],
           isPhrase: Number(raw['isPhrase'] ?? 0),
@@ -399,10 +440,12 @@ export async function syncWithServer(
   }
 
   saveCursor(cursor);
+  const colorResult = await fetchServerColors(config);
   return {
     syncedAt: new Date().toISOString(),
     pushedEntries: pushData.accepted?.entries ?? 0,
     pulledEntries: pulledEntries.length,
     serverSeq,
+    ...(colorResult ? { colors: colorResult.colors, colorPreset: colorResult.preset } : {}),
   };
 }

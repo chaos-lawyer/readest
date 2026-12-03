@@ -4,43 +4,50 @@ import { Check, Loader2, Pencil, Pin, Volume2, X } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
 import { lookupDictionary, normalizeDefinitionItems } from '../dictionary';
 import { cancelHoverLookupClose, scheduleHoverLookupClose } from '../highlighter';
-import { getContextsForEntry, getEntryByTerm } from '../storage';
+import { findMatchingEntry, getContextsForEntry } from '../storage';
 import { useWordFlowStore } from '../store';
 import {
+  DEFAULT_WORDFLOW_COLORS,
   WF_STATUS,
   WF_STATUS_LABELS,
   type DictionaryLookupResult,
+  type EntryMatchResult,
+  type WordFlowColors,
   type WordFlowEntry,
   type WordFlowStatus,
 } from '../types';
 
-const STATUS_BUTTONS: Array<{ status: WordFlowStatus; keyHint: string; colorClass: string }> = [
-  {
-    status: WF_STATUS.LEARNING,
-    keyHint: '1',
-    colorClass: 'bg-yellow-500/20 text-yellow-700 dark:text-yellow-300 border-yellow-500/40',
-  },
-  {
-    status: WF_STATUS.RECOGNIZED,
-    keyHint: '2',
-    colorClass: 'bg-orange-500/20 text-orange-700 dark:text-orange-300 border-orange-500/40',
-  },
-  {
-    status: WF_STATUS.FAMILIAR,
-    keyHint: '3',
-    colorClass: 'bg-green-500/20 text-green-700 dark:text-green-300 border-green-500/40',
-  },
-  {
-    status: WF_STATUS.KNOWN,
-    keyHint: '4',
-    colorClass: 'bg-slate-500/20 text-slate-700 dark:text-slate-300 border-slate-500/40',
-  },
-  {
-    status: WF_STATUS.IGNORED,
-    keyHint: '',
-    colorClass: 'bg-base-200 text-base-content/70 border-base-300',
-  },
+const STATUS_BUTTONS: Array<{
+  status: WordFlowStatus;
+  keyHint: string;
+  colorKey?: keyof WordFlowColors;
+}> = [
+  { status: WF_STATUS.LEARNING, keyHint: '1', colorKey: 'learning' },
+  { status: WF_STATUS.RECOGNIZED, keyHint: '2', colorKey: 'recognized' },
+  { status: WF_STATUS.FAMILIAR, keyHint: '3', colorKey: 'familiar' },
+  { status: WF_STATUS.KNOWN, keyHint: '4', colorKey: 'known' },
+  { status: WF_STATUS.IGNORED, keyHint: '' },
 ];
+
+function parseRgbFromCss(color: string | undefined): { r: number; g: number; b: number } | null {
+  const m = String(color || '').match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  if (!m) return null;
+  return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]) };
+}
+
+function buildStatusButtonStyle(
+  colorKey: keyof WordFlowColors | undefined,
+  colors: WordFlowColors | undefined,
+): React.CSSProperties | undefined {
+  if (!colorKey) return undefined;
+  const raw = colors?.[colorKey] || DEFAULT_WORDFLOW_COLORS[colorKey];
+  const rgb = parseRgbFromCss(raw);
+  if (!rgb) return undefined;
+  return {
+    backgroundColor: `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.22)`,
+    borderColor: `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.48)`,
+  };
+}
 
 export const WordFlowLookupSheet: React.FC = () => {
   const activeLookup = useWordFlowStore((s) => s.activeLookup);
@@ -54,6 +61,7 @@ export const WordFlowLookupSheet: React.FC = () => {
 
   const [loading, setLoading] = useState(false);
   const [entry, setEntry] = useState<WordFlowEntry | null>(null);
+  const [matchMeta, setMatchMeta] = useState<EntryMatchResult | null>(null);
   const [dictResult, setDictResult] = useState<DictionaryLookupResult | null>(null);
   const [customDef, setCustomDef] = useState('');
   const [sentence, setSentence] = useState('');
@@ -67,6 +75,7 @@ export const WordFlowLookupSheet: React.FC = () => {
     let cancelled = false;
     setLoading(true);
     setEntry(null);
+    setMatchMeta(null);
     setDictResult(null);
     setCustomDef('');
     setSentence(activeLookup.sentence || '');
@@ -74,9 +83,12 @@ export const WordFlowLookupSheet: React.FC = () => {
     setEditing(false);
     setSavedNotice('');
 
-    (async () => {
-      const existing = await getEntryByTerm(activeLookup.term);
+    const lemmaEnabled = settings.lemmaMatchingEnabled !== false;
+
+    const applyMatchedEntry = async (matched: EntryMatchResult) => {
       if (cancelled) return;
+      setMatchMeta(matched);
+      const existing = matched.entry;
       if (existing) {
         setEntry(existing);
         setCustomDef(existing.customDefinition || '');
@@ -95,11 +107,28 @@ export const WordFlowLookupSheet: React.FC = () => {
           }
         }
       }
+    };
+
+    (async () => {
+      const initialMatch = await findMatchingEntry(activeLookup.term, {
+        lemmaMatchingEnabled: lemmaEnabled,
+      });
+      await applyMatchedEntry(initialMatch);
+      if (cancelled) return;
 
       const result = await lookupDictionary(activeLookup.term, settings);
       if (cancelled) return;
       setDictResult(result);
-      setLoading(false);
+
+      if (lemmaEnabled && result.lemma && initialMatch.matchType !== 'exact') {
+        const refinedMatch = await findMatchingEntry(activeLookup.term, {
+          lemmaMatchingEnabled: true,
+          dictLemmaHint: result.lemma,
+        });
+        await applyMatchedEntry(refinedMatch);
+      }
+
+      if (!cancelled) setLoading(false);
     })();
 
     return () => {
@@ -123,7 +152,7 @@ export const WordFlowLookupSheet: React.FC = () => {
   }, [entriesVersion, entry, sentence, editing]);
 
   const handleSave = useCallback(
-    async (targetStatus: WordFlowStatus) => {
+    async (targetStatus: WordFlowStatus, options?: { saveAsExactForm?: boolean }) => {
       if (!activeLookup || saving) return;
       setSaving(true);
       try {
@@ -136,10 +165,23 @@ export const WordFlowLookupSheet: React.FC = () => {
           sentence,
           bookTitle: activeLookup.bookTitle,
           bookKey: activeLookup.bookKey,
+          saveAsExactForm: Boolean(options?.saveAsExactForm),
+          dictLemmaHint: dictResult?.lemma || '',
         });
         setEntry(updated);
+        setMatchMeta({
+          entry: updated,
+          matchType: updated.normalizedTerm === activeLookup.term ? 'exact' : 'lemma',
+          queriedTerm: activeLookup.term,
+          matchedTerm: updated.normalizedTerm,
+          suggestedLemma: updated.lemma || updated.normalizedTerm,
+        });
         setEditing(false);
-        setSavedNotice(`已标记为「${WF_STATUS_LABELS[targetStatus]}」`);
+        setSavedNotice(
+          options?.saveAsExactForm
+            ? `已单独收藏「${activeLookup.displayForm}」为「${WF_STATUS_LABELS[targetStatus]}」`
+            : `已标记为「${WF_STATUS_LABELS[targetStatus]}」`,
+        );
       } finally {
         setSaving(false);
       }
@@ -265,6 +307,31 @@ export const WordFlowLookupSheet: React.FC = () => {
             </button>
             <span className='badge badge-sm badge-outline'>{WF_STATUS_LABELS[currentStatus]}</span>
           </div>
+          {matchMeta &&
+            settings.lemmaMatchingEnabled !== false &&
+            ((entry && matchMeta.matchedTerm && matchMeta.matchedTerm !== matchMeta.queriedTerm) ||
+              (!entry &&
+                matchMeta.suggestedLemma &&
+                matchMeta.suggestedLemma !== matchMeta.queriedTerm)) && (
+              <div className='mt-1 flex flex-wrap items-center gap-1.5 text-[11px]'>
+                <span className='badge badge-info badge-outline badge-xs'>
+                  {entry ? `→ ${matchMeta.matchedTerm}` : `原型 → ${matchMeta.suggestedLemma}`}
+                </span>
+                <button
+                  type='button'
+                  disabled={saving}
+                  className='text-primary hover:underline'
+                  onClick={() =>
+                    void handleSave(
+                      currentStatus === WF_STATUS.UNSAVED_NEW ? WF_STATUS.LEARNING : currentStatus,
+                      { saveAsExactForm: true },
+                    )
+                  }
+                >
+                  单独收藏 {activeLookup.displayForm}
+                </button>
+              </div>
+            )}
           {phonetic && <div className='text-base-content/60 mt-0.5 text-xs'>{phonetic}</div>}
         </div>
         <div className='flex items-center gap-1'>
@@ -305,17 +372,19 @@ export const WordFlowLookupSheet: React.FC = () => {
 
       {/* Status selector */}
       <div className='mt-3 flex flex-wrap gap-1.5'>
-        {STATUS_BUTTONS.map(({ status, keyHint, colorClass }) => {
+        {STATUS_BUTTONS.map(({ status, keyHint, colorKey }) => {
           const active = currentStatus === status;
+          const dynamicStyle = buildStatusButtonStyle(colorKey, settings.colors);
           return (
             <button
               key={status}
               type='button'
               disabled={saving}
               onClick={() => void handleSave(status)}
-              className={`flex-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition ${colorClass} ${
-                active ? 'ring-primary ring-2 ring-offset-1' : 'opacity-80 hover:opacity-100'
-              }`}
+              style={dynamicStyle}
+              className={`flex-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
+                colorKey ? 'text-base-content' : 'bg-base-200 text-base-content/70 border-base-300'
+              } ${active ? 'ring-primary ring-2 ring-offset-1' : 'opacity-80 hover:opacity-100'}`}
             >
               {WF_STATUS_LABELS[status]}
               {keyHint ? <span className='ml-1 hidden opacity-60 sm:inline'>{keyHint}</span> : null}

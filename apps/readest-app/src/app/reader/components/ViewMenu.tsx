@@ -9,7 +9,6 @@ import { MdZoomOut, MdZoomIn, MdCheck, MdInfoOutline, MdOutlineSensors } from 'r
 import { MdRemove, MdAdd, MdContrast } from 'react-icons/md';
 import { MdSync, MdSyncProblem } from 'react-icons/md';
 import { IoMdExpand } from 'react-icons/io';
-import { IoShareOutline } from 'react-icons/io5';
 import { setReadingStatsDialogVisible } from '@/components/stats/ReadingStatsDialog';
 import { setVocabularyDialogVisible } from '@/components/vocabulary/VocabularyDialog';
 import { TbArrowAutofitWidth } from 'react-icons/tb';
@@ -25,7 +24,6 @@ import {
   CONTRAST_STEP,
 } from '@/services/constants';
 import { useEnv } from '@/context/EnvContext';
-import { useAuth } from '@/context/AuthContext';
 import { useThemeStore } from '@/store/themeStore';
 import { useReaderStore } from '@/store/readerStore';
 import { useBookConfig, useBookData } from '@/store/bookDataStore';
@@ -58,10 +56,9 @@ const ViewMenu: React.FC<ViewMenuProps> = ({
 }) => {
   const _ = useTranslation();
   const router = useRouter();
-  const { user } = useAuth();
   const { envConfig, appService } = useEnv();
   const { setSettingsDialogOpen, setSettingsDialogBookKey } = useSettingsStore();
-  const { getView, getViewSettings, getViewState, getProgress, setViewSettings, recreateViewer } =
+  const { getView, getViewSettings, getViewState, setViewSettings, recreateViewer } =
     useReaderStore();
   const config = useBookConfig(bookKey)!;
   const bookData = useBookData(bookKey)!;
@@ -192,16 +189,6 @@ const ViewMenu: React.FC<ViewMenuProps> = ({
   const toggleAutoScroll = () => {
     setIsDropdownOpen?.(false);
     eventDispatcher.dispatch('autoscroll-toggle', { bookKey });
-  };
-
-  const handleShare = () => {
-    setIsDropdownOpen?.(false);
-    if (!bookData?.book) return;
-    const progress = getProgress(bookKey);
-    eventDispatcher.dispatch('show-share-dialog', {
-      book: bookData.book,
-      cfi: progress?.location ?? null,
-    });
   };
 
   useEffect(() => {
@@ -557,42 +544,37 @@ const ViewMenu: React.FC<ViewMenuProps> = ({
         </>
       )}
 
-      <hr aria-hidden='true' className='border-base-300 my-1' />
-
-      <MenuItem
-        label={syncStatus.label}
-        description={
-          // Which provider the status belongs to. Only worth saying when a
-          // third-party backend is in play — with Readest Cloud alone the row
-          // means what it always meant.
-          syncStatus.providers.length > 1
-            ? // Several names in full would overrun the row; show a count.
-              // `count` (not a plain var) so i18next applies each locale's
-              // plural rule.
-              _('Synced via {{count}} providers', { count: syncStatus.providers.length })
-            : syncStatus.providers[0] && syncStatus.providers[0].kind !== 'readest'
-              ? _('Synced via {{provider}}', { provider: syncStatus.providers[0].name })
-              : undefined
-        }
-        Icon={syncStatus.needsSignIn || syncStatus.failed ? MdSyncProblem : MdSync}
-        iconClassName={
-          syncStatus.syncing || (user && viewState?.syncing) ? 'animate-reverse-spin' : ''
-        }
-        onClick={handleSync}
-        siblings={
-          <button
-            aria-label={_('Sync Info')}
-            title={_('Sync Info')}
-            className='hover:bg-base-300 text-base-content/70 mx-1 rounded-md px-2'
-            onClick={() => {
-              setIsDropdownOpen?.(false);
-              onShowMetaHashDialog?.();
-            }}
-          >
-            <MdInfoOutline size={16} />
-          </button>
-        }
-      />
+      {syncStatus.providers.length > 0 && (
+        <>
+          <hr aria-hidden='true' className='border-base-300 my-1' />
+          <MenuItem
+            label={syncStatus.label}
+            description={
+              syncStatus.providers.length > 1
+                ? _('Synced via {{count}} providers', { count: syncStatus.providers.length })
+                : syncStatus.providers[0] && syncStatus.providers[0].kind !== 'readest'
+                  ? _('Synced via {{provider}}', { provider: syncStatus.providers[0].name })
+                  : undefined
+            }
+            Icon={syncStatus.failed ? MdSyncProblem : MdSync}
+            iconClassName={syncStatus.syncing ? 'animate-reverse-spin' : ''}
+            onClick={handleSync}
+            siblings={
+              <button
+                aria-label={_('Sync Info')}
+                title={_('Sync Info')}
+                className='hover:bg-base-300 text-base-content/70 mx-1 rounded-md px-2'
+                onClick={() => {
+                  setIsDropdownOpen?.(false);
+                  onShowMetaHashDialog?.();
+                }}
+              >
+                <MdInfoOutline size={16} />
+              </button>
+            }
+          />
+        </>
+      )}
 
       <hr aria-hidden='true' className='border-base-300 my-1' />
 
@@ -623,9 +605,6 @@ const ViewMenu: React.FC<ViewMenuProps> = ({
       <MenuItem label={_('Reading Statistics')} Icon={PiChartBar} onClick={openReadingStats} />
       <MenuItem label={_('Vocabulary')} Icon={PiCardsThree} onClick={openVocabulary} />
       <MenuItem label={_('Settings')} Icon={PiGear} onClick={openSettingsDialog} />
-      <hr aria-hidden='true' className='border-base-300 my-1' />
-
-      <MenuItem label={_('Share Book')} Icon={IoShareOutline} onClick={handleShare} />
     </Menu>
   );
 };

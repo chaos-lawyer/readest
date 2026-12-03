@@ -1,9 +1,19 @@
 'use client';
 
-import { Download, Loader2, RefreshCw, Server, Upload, X } from 'lucide-react';
+import { Download, Loader2, Palette, RefreshCw, Server, Upload, X } from 'lucide-react';
 import React, { useRef, useState } from 'react';
 import { useWordFlowStore } from '../store';
 import { extractSyncServerConfig, testSyncServerConnection } from '../syncServer';
+import { DEFAULT_WORDFLOW_COLORS } from '../types';
+
+const PRESET_NAMES: Record<string, string> = {
+  classic: '经典高亮',
+  editorial: '纸墨书卷',
+  morandi: '莫兰迪柔色',
+  vivid: '荧光标记',
+  ocean: '静谧森林',
+  custom: '自定义配色',
+};
 
 export const WordFlowSettingsDialog: React.FC = () => {
   const isOpen = useWordFlowStore((s) => s.isSettingsOpen);
@@ -16,10 +26,13 @@ export const WordFlowSettingsDialog: React.FC = () => {
   const exportJsonBackup = useWordFlowStore((s) => s.exportJsonBackup);
   const importJsonBackup = useWordFlowStore((s) => s.importJsonBackup);
   const syncServerNow = useWordFlowStore((s) => s.syncServerNow);
+  const syncColorsFromServer = useWordFlowStore((s) => s.syncColorsFromServer);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [serverStatus, setServerStatus] = useState('');
   const [testingServer, setTestingServer] = useState(false);
+  const [syncingColors, setSyncingColors] = useState(false);
+  const [colorMsg, setColorMsg] = useState('');
   const [localMsg, setLocalMsg] = useState('');
 
   if (!isOpen) return null;
@@ -76,6 +89,21 @@ export const WordFlowSettingsDialog: React.FC = () => {
     }
   };
 
+  const handleSyncColors = async () => {
+    setSyncingColors(true);
+    setColorMsg('');
+    try {
+      const ok = await syncColorsFromServer();
+      setColorMsg(ok ? '已从服务端同步最新配色' : '同步配色失败，请先检查服务端地址与认证');
+    } finally {
+      setSyncingColors(false);
+    }
+  };
+
+  const activeColors = settings.colors || DEFAULT_WORDFLOW_COLORS;
+  const presetLabel =
+    PRESET_NAMES[settings.colorPreset || 'classic'] || settings.colorPreset || '经典高亮';
+
   return (
     <div
       className='fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center sm:p-4'
@@ -119,6 +147,15 @@ export const WordFlowSettingsDialog: React.FC = () => {
                 className='toggle toggle-primary toggle-sm'
                 checked={settings.highlightNewWords}
                 onChange={(e) => updateSettings({ highlightNewWords: e.target.checked })}
+              />
+            </label>
+            <label className='flex cursor-pointer items-center justify-between text-sm'>
+              <span>多形态词汇归并（时态/复数/比较级）</span>
+              <input
+                type='checkbox'
+                className='toggle toggle-primary toggle-sm'
+                checked={settings.lemmaMatchingEnabled !== false}
+                onChange={(e) => updateSettings({ lemmaMatchingEnabled: e.target.checked })}
               />
             </label>
             <label className='flex cursor-pointer items-center justify-between text-sm'>
@@ -215,6 +252,50 @@ export const WordFlowSettingsDialog: React.FC = () => {
             )}
             {serverStatus && <p className='text-info text-xs'>{serverStatus}</p>}
             {syncMessage && <p className='text-success text-xs'>{syncMessage}</p>}
+          </div>
+
+          {/* Server-managed level colors */}
+          <div className='border-base-300 space-y-2 rounded-xl border p-3'>
+            <div className='flex items-center justify-between'>
+              <div className='flex items-center gap-1.5 text-sm font-semibold'>
+                <Palette size={15} />
+                <span>词汇等级配色（服务端同步）</span>
+              </div>
+              <span className='badge badge-ghost badge-xs'>{presetLabel}</span>
+            </div>
+            <p className='text-base-content/60 text-xs leading-relaxed'>
+              配色在 WordFlow 服务端 Web 设置中统一配置，同步词库或启动时自动拉取。
+            </p>
+            <div className='flex flex-wrap gap-1.5'>
+              {(
+                [
+                  ['learning', '1 生词'],
+                  ['recognized', '2 模糊'],
+                  ['familiar', '3 熟悉'],
+                  ['known', '4 已知'],
+                  ['new', '未收录'],
+                ] as const
+              ).map(([key, label]) => (
+                <span
+                  key={key}
+                  className='rounded px-2 py-0.5 text-xs font-medium'
+                  style={{ backgroundColor: activeColors[key] }}
+                >
+                  {label}
+                </span>
+              ))}
+            </div>
+            <div className='flex items-center gap-2 pt-0.5'>
+              <button
+                type='button'
+                className='btn btn-xs btn-outline'
+                disabled={syncingColors || !settings.syncServerUrl?.trim()}
+                onClick={() => void handleSyncColors()}
+              >
+                {syncingColors ? <Loader2 size={12} className='animate-spin' /> : '拉取服务端配色'}
+              </button>
+              {colorMsg && <span className='text-base-content/70 text-xs'>{colorMsg}</span>}
+            </div>
           </div>
 
           {/* Local JSON backup / restore */}

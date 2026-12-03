@@ -1,4 +1,5 @@
 import { isTauriAppPlatform } from '@/services/environment';
+import { extractLemmaFromDictText, resolveCanonicalLemma } from './lemmatizer';
 import { normalizeTerm } from './normalization';
 import { getDictCache, setDictCache } from './storage';
 import { buildSyncServerHeaders } from './syncServer';
@@ -45,6 +46,7 @@ async function fetchWithTimeout(
 export async function lookupDictionary(
   term: string,
   settings: WordFlowSettings,
+  options: { lemmaFallback?: boolean } = {},
 ): Promise<DictionaryLookupResult> {
   const normalized = normalizeTerm(term);
   if (!normalized) {
@@ -58,6 +60,44 @@ export async function lookupDictionary(
     };
   }
 
+  const lemmaFallback = options.lemmaFallback ?? settings.lemmaMatchingEnabled !== false;
+  const result = await lookupDictionaryDirect(term, normalized, settings);
+
+  if (lemmaFallback && !normalized.includes(' ')) {
+    const dictLemma = result.lemma || extractLemmaFromDictText(result.inflections, normalized);
+    const fallbackLemma = dictLemma || resolveCanonicalLemma(normalized);
+    if (
+      fallbackLemma &&
+      fallbackLemma !== normalized &&
+      (!result.definitions.length || result.lookupStatus === 'not_found')
+    ) {
+      const baseResult = await lookupDictionaryDirect(fallbackLemma, fallbackLemma, settings);
+      if (baseResult.definitions.length > 0 || baseResult.translation) {
+        const hasOwnPhonetic = Boolean(result.phonetics?.us || result.phonetics?.uk);
+        return {
+          ...baseResult,
+          word: result.word || term,
+          lemma: fallbackLemma,
+          resolvedFromLemma: fallbackLemma,
+          inflections: result.inflections || baseResult.inflections || '',
+          translation: result.translation || baseResult.translation || '',
+          phonetics: hasOwnPhonetic ? result.phonetics : baseResult.phonetics || {},
+        };
+      }
+    }
+    if (dictLemma && !result.lemma) {
+      return { ...result, lemma: dictLemma };
+    }
+  }
+
+  return result;
+}
+
+async function lookupDictionaryDirect(
+  term: string,
+  normalized: string,
+  settings: WordFlowSettings,
+): Promise<DictionaryLookupResult> {
   const baseUrl = (settings.syncServerUrl || '').trim().replace(/\/+$/, '');
   const serverCacheKey = baseUrl ? `sync_dict:${baseUrl}:${normalized}` : '';
 
@@ -203,6 +243,8 @@ async function trySyncServerDictLookup(
       found?: boolean;
       entry?: {
         word?: string;
+        lemma?: string;
+        inflections?: string;
         translation?: string;
         phonetic?: string;
         phonetics?: WordFlowPhonetics;
@@ -212,6 +254,10 @@ async function trySyncServerDictLookup(
     if (!data?.found || !data.entry) return null;
 
     const rawTranslation = data.entry.translation || '';
+    const rawInflections = data.entry.inflections || '';
+    const extractedLemma =
+      normalizeTerm(data.entry.lemma) ||
+      extractLemmaFromDictText(rawInflections || rawTranslation, data.entry.word || normalized);
     const normalizedDefs = normalizeDefinitionItems(data.entry.definitions).map((item) => ({
       partOfSpeech: item.partOfSpeech,
       domain: item.domain,
@@ -238,6 +284,8 @@ async function trySyncServerDictLookup(
 
     return {
       word: data.entry.word || normalized,
+      lemma: extractedLemma || undefined,
+      inflections: rawInflections || undefined,
       translation: finalDefs.length > 0 ? '' : rawTranslation,
       phonetics,
       definitions: finalDefs,

@@ -1,3 +1,4 @@
+import { getLemmaCandidates, resolveCanonicalLemma } from './lemmatizer';
 import { createStableId, normalizeTerm, stringHash } from './normalization';
 import {
   DEFAULT_WORDFLOW_SETTINGS,
@@ -5,6 +6,7 @@ import {
   WF_BACKUP_VERSION,
   WF_STATUS,
   type DictionaryLookupResult,
+  type EntryMatchResult,
   type WordFlowBackupV5,
   type WordFlowContext,
   type WordFlowEntry,
@@ -15,10 +17,11 @@ import {
 } from './types';
 
 const DB_NAME = 'wordflow-readest-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const SETTINGS_KEY = 'wordflow_readest_settings_v1';
 const CACHE_TTL_MS = 14 * 24 * 3600 * 1000;
 const MAX_BACKUP_BYTES = 20 * 1024 * 1024;
+const MAX_STORED_FORMS = 20;
 
 interface DictCacheRecord {
   key: string;
@@ -46,6 +49,12 @@ function openDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains('entries')) {
         const store = db.createObjectStore('entries', { keyPath: 'stableId' });
         store.createIndex('normalizedTerm', 'normalizedTerm', { unique: false });
+        store.createIndex('lemma', 'lemma', { unique: false });
+      } else {
+        const store = request.transaction?.objectStore('entries');
+        if (store && !store.indexNames.contains('lemma')) {
+          store.createIndex('lemma', 'lemma', { unique: false });
+        }
       }
       if (!db.objectStoreNames.contains('contexts')) {
         const store = db.createObjectStore('contexts', { keyPath: 'stableId' });
@@ -98,7 +107,15 @@ export function loadWordFlowSettings(): WordFlowSettings {
   try {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_WORDFLOW_SETTINGS };
-    return { ...DEFAULT_WORDFLOW_SETTINGS, ...(JSON.parse(raw) as Partial<WordFlowSettings>) };
+    const parsed = JSON.parse(raw) as Partial<WordFlowSettings>;
+    return {
+      ...DEFAULT_WORDFLOW_SETTINGS,
+      ...parsed,
+      colors: {
+        ...DEFAULT_WORDFLOW_SETTINGS.colors,
+        ...(parsed.colors || {}),
+      },
+    };
   } catch {
     return { ...DEFAULT_WORDFLOW_SETTINGS };
   }
@@ -119,6 +136,36 @@ export async function getAllEntries(): Promise<WordFlowEntry[]> {
   return reqToPromise(tx.objectStore('entries').getAll());
 }
 
+function mergeStoredForms(
+  existingForms: string[] | undefined,
+  matchedForm: string,
+  normalizedTerm: string,
+): string[] {
+  const list = Array.isArray(existingForms)
+    ? [...new Set(existingForms.map(normalizeTerm).filter((f) => f && f !== normalizedTerm))]
+    : [];
+  const cleanForm = normalizeTerm(matchedForm);
+  if (cleanForm && cleanForm !== normalizedTerm && !list.includes(cleanForm)) {
+    list.push(cleanForm);
+  }
+  return list.slice(0, MAX_STORED_FORMS);
+}
+
+function pickBestFamilyEntry(entries: WordFlowEntry[]): WordFlowEntry | null {
+  const eligible = entries.filter((entry) => entry && !entry.exactOnly);
+  if (!eligible.length) return null;
+  return (
+    eligible.slice().sort((a, b) => {
+      const aIgnored = Number(a.status) === WF_STATUS.IGNORED ? 1 : 0;
+      const bIgnored = Number(b.status) === WF_STATUS.IGNORED ? 1 : 0;
+      if (aIgnored !== bIgnored) return aIgnored - bIgnored;
+      const statusDiff = Number(b.status || 0) - Number(a.status || 0);
+      if (statusDiff !== 0) return statusDiff;
+      return Number(b.updatedAt || 0) - Number(a.updatedAt || 0);
+    })[0] || null
+  );
+}
+
 export async function getEntryByTerm(term: string): Promise<WordFlowEntry | null> {
   const normalized = normalizeTerm(term);
   if (!normalized) return null;
@@ -127,6 +174,103 @@ export async function getEntryByTerm(term: string): Promise<WordFlowEntry | null
   const index = tx.objectStore('entries').index('normalizedTerm');
   const matches = (await reqToPromise(index.getAll(normalized))) as WordFlowEntry[];
   return matches[0] || null;
+}
+
+export async function findMatchingEntry(
+  term: string,
+  options: { lemmaMatchingEnabled?: boolean; dictLemmaHint?: string } = {},
+): Promise<EntryMatchResult> {
+  const normalized = normalizeTerm(term);
+  const lemmaMatchingEnabled = options.lemmaMatchingEnabled !== false;
+  if (!normalized) {
+    return {
+      entry: null,
+      matchType: 'none',
+      queriedTerm: '',
+      matchedTerm: '',
+      suggestedLemma: '',
+    };
+  }
+
+  const db = await openDb();
+  const tx = db.transaction('entries', 'readonly');
+  const entryStore = tx.objectStore('entries');
+  const normIndex = entryStore.index('normalizedTerm');
+
+  const exactMatches = (await reqToPromise(normIndex.getAll(normalized))) as WordFlowEntry[];
+  if (exactMatches[0]) {
+    return {
+      entry: exactMatches[0],
+      matchType: 'exact',
+      queriedTerm: normalized,
+      matchedTerm: exactMatches[0].normalizedTerm,
+      suggestedLemma: exactMatches[0].lemma || exactMatches[0].normalizedTerm,
+    };
+  }
+
+  if (!lemmaMatchingEnabled || normalized.includes(' ')) {
+    return {
+      entry: null,
+      matchType: 'none',
+      queriedTerm: normalized,
+      matchedTerm: '',
+      suggestedLemma: normalized,
+    };
+  }
+
+  const cleanHint = normalizeTerm(options.dictLemmaHint);
+  const candidateLemmas: string[] = [];
+  const seen = new Set<string>([normalized]);
+  if (cleanHint && !cleanHint.includes(' ') && !seen.has(cleanHint)) {
+    seen.add(cleanHint);
+    candidateLemmas.push(cleanHint);
+  }
+  for (const candidate of getLemmaCandidates(normalized)) {
+    if (candidate.confidence === 'low') continue;
+    if (!seen.has(candidate.lemma)) {
+      seen.add(candidate.lemma);
+      candidateLemmas.push(candidate.lemma);
+    }
+  }
+
+  for (const candidateLemma of candidateLemmas) {
+    const baseMatches = (await reqToPromise(normIndex.getAll(candidateLemma))) as WordFlowEntry[];
+    if (baseMatches[0]) {
+      return {
+        entry: baseMatches[0],
+        matchType: 'lemma',
+        queriedTerm: normalized,
+        matchedTerm: baseMatches[0].normalizedTerm,
+        suggestedLemma: baseMatches[0].normalizedTerm,
+      };
+    }
+  }
+
+  if (entryStore.indexNames.contains('lemma')) {
+    const lemmaIndex = entryStore.index('lemma');
+    const familyKeys = [normalized, ...candidateLemmas];
+    const familyBuckets = await Promise.all(
+      familyKeys.map((key) => reqToPromise(lemmaIndex.getAll(key)) as Promise<WordFlowEntry[]>),
+    );
+    const bestFamily = pickBestFamilyEntry(familyBuckets.flat());
+    if (bestFamily) {
+      return {
+        entry: bestFamily,
+        matchType: 'family',
+        queriedTerm: normalized,
+        matchedTerm: bestFamily.normalizedTerm,
+        suggestedLemma: bestFamily.lemma || bestFamily.normalizedTerm,
+      };
+    }
+  }
+
+  return {
+    entry: null,
+    matchType: 'none',
+    queriedTerm: normalized,
+    matchedTerm: '',
+    suggestedLemma: resolveCanonicalLemma(normalized, cleanHint),
+  };
 }
 
 export async function getContextsForEntry(entryStableId: string): Promise<WordFlowContext[]> {
@@ -203,6 +347,9 @@ export interface SaveWordInput {
   sentenceTranslation?: string;
   bookTitle?: string;
   bookKey?: string;
+  lemmaMatchingEnabled?: boolean;
+  saveAsExactForm?: boolean;
+  dictLemmaHint?: string;
 }
 
 export interface SaveWordResult {
@@ -212,9 +359,43 @@ export interface SaveWordResult {
 }
 
 export async function saveWordEntry(input: SaveWordInput): Promise<SaveWordResult> {
-  const normalizedTerm = normalizeTerm(input.term);
-  if (!normalizedTerm) throw new Error('Invalid empty term');
+  const rawNormalized = normalizeTerm(input.term);
+  if (!rawNormalized) throw new Error('Invalid empty term');
 
+  const lemmaMatchingEnabled = input.lemmaMatchingEnabled !== false;
+  const saveAsExactForm = Boolean(input.saveAsExactForm);
+  const dictLemmaHint = input.dictLemmaHint || input.dictionary?.lemma || '';
+
+  let targetTerm = rawNormalized;
+  let targetDisplayForm = input.displayForm?.trim() || input.term.trim();
+  let targetLemma = rawNormalized.includes(' ')
+    ? rawNormalized
+    : resolveCanonicalLemma(rawNormalized, dictLemmaHint);
+  let matchedForm = '';
+  let exactOnly: boolean | undefined = saveAsExactForm ? true : undefined;
+
+  if (!saveAsExactForm && lemmaMatchingEnabled && !rawNormalized.includes(' ')) {
+    const matched = await findMatchingEntry(rawNormalized, {
+      lemmaMatchingEnabled: true,
+      dictLemmaHint,
+    });
+    if (matched.entry) {
+      targetTerm = matched.entry.normalizedTerm;
+      targetDisplayForm = matched.entry.displayForm || matched.entry.normalizedTerm;
+      targetLemma = matched.entry.lemma || matched.entry.normalizedTerm;
+      matchedForm = rawNormalized !== targetTerm ? input.displayForm?.trim() || rawNormalized : '';
+      exactOnly = matched.entry.exactOnly;
+    } else if (targetLemma && targetLemma !== rawNormalized) {
+      targetTerm = targetLemma;
+      targetDisplayForm = targetLemma;
+      matchedForm = input.displayForm?.trim() || rawNormalized;
+      exactOnly = false;
+    }
+  } else if (saveAsExactForm) {
+    targetLemma = rawNormalized;
+  }
+
+  const normalizedTerm = targetTerm;
   const db = await openDb();
   const now = Date.now();
   const tx = db.transaction(['entries', 'contexts', 'sources', 'tombstones'], 'readwrite');
@@ -234,9 +415,10 @@ export async function saveWordEntry(input: SaveWordInput): Promise<SaveWordResul
     ...(existing || {}),
     stableId,
     normalizedTerm,
-    displayForm: input.displayForm?.trim() || existing?.displayForm || input.term.trim(),
-    lemma: existing?.lemma || normalizedTerm,
-    forms: existing?.forms || [],
+    displayForm: existing?.displayForm || targetDisplayForm || normalizedTerm,
+    lemma: existing?.lemma || targetLemma || normalizedTerm,
+    forms: mergeStoredForms(existing?.forms, matchedForm, normalizedTerm),
+    exactOnly: exactOnly !== undefined ? exactOnly : Boolean(existing?.exactOnly),
     language: 'en',
     status: input.status,
     isPhrase,
@@ -300,6 +482,7 @@ export async function saveWordEntry(input: SaveWordInput): Promise<SaveWordResul
       savedContext = {
         ...sameContext,
         sentence: trimmedSentence,
+        matchedForm: matchedForm || sameContext.matchedForm || '',
         translation: nextTranslation,
         sentenceTranslation: nextTranslation,
         sourceStableId: sourceStableId ?? sameContext.sourceStableId ?? null,
@@ -315,6 +498,7 @@ export async function saveWordEntry(input: SaveWordInput): Promise<SaveWordResul
         entryStableId: stableId,
         sourceStableId,
         sentence: trimmedSentence,
+        matchedForm: matchedForm || '',
         translation: initialTranslation,
         sentenceTranslation: initialTranslation,
         sourceTitle: input.bookTitle || '',
@@ -499,15 +683,28 @@ export async function importBackupV5(input: string | WordFlowBackupV5): Promise<
       const validStatus = [-1, 0, 1, 2, 3, 4].includes(Number(entry.status))
         ? (Number(entry.status) as WordFlowStatus)
         : WF_STATUS.LEARNING;
+      const isPhrase = normalizedTerm.includes(' ') ? 1 : 0;
+      const resolvedLemma =
+        normalizeTerm(entry.lemma) ||
+        (isPhrase ? normalizedTerm : resolveCanonicalLemma(normalizedTerm));
+      const sanitizedForms = Array.isArray(entry.forms)
+        ? [
+            ...new Set(entry.forms.map(normalizeTerm).filter((f) => f && f !== normalizedTerm)),
+          ].slice(0, MAX_STORED_FORMS)
+        : existing?.forms || [];
       entryStore.put({
         ...existing,
         ...entry,
         stableId: targetStableId,
         normalizedTerm,
         displayForm: entry.displayForm || normalizedTerm,
+        lemma: resolvedLemma,
+        forms: sanitizedForms,
+        exactOnly:
+          entry.exactOnly !== undefined ? Boolean(entry.exactOnly) : Boolean(existing?.exactOnly),
         language: 'en',
         status: validStatus,
-        isPhrase: normalizedTerm.includes(' ') ? 1 : 0,
+        isPhrase,
       });
     }
     entryCount += 1;
