@@ -1,4 +1,6 @@
 import type { LanguageModel, EmbeddingModel } from 'ai';
+import type { AssistantSelection, BookPassage } from './bookAssistant/bookContext';
+import type { ReadingMode } from './bookAssistant/answer';
 
 export type AIProviderName = 'ollama' | 'ai-gateway' | 'openrouter';
 
@@ -34,6 +36,7 @@ export interface AISettings {
   openrouterModel?: string;
   openrouterEmbeddingModel?: string;
 
+  systemPrompt?: string;
   spoilerProtection: boolean;
   maxContextChunks: number;
   indexingMode: 'on-demand' | 'background';
@@ -111,5 +114,9 @@ export interface AIMessage {
   conversationId: string;
   role: 'user' | 'assistant';
   content: string;
+  selection?: AssistantSelection;
+  readingMode?: ReadingMode;
+  sources?: Record<string, BookPassage>;
+  readingLimit?: string;
   createdAt: number;
 }

@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.app.Application
 import android.app.PendingIntent
+import android.app.SearchManager
 import android.appwidget.AppWidgetManager
 import android.os.Bundle
 import android.content.ComponentName
@@ -140,6 +141,7 @@ class SetScreenBrightnessRequestArgs {
 @InvokeArg
 class OpenExternalUrlArgs {
     var url: String? = null
+    var googleSearchQuery: String? = null
 }
 
 @InvokeArg
@@ -1438,7 +1440,15 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
         val url = args.url ?: ""
 
         try {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            val query = args.googleSearchQuery
+            val intent = if (query == null) {
+                Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            } else {
+                Intent(Intent.ACTION_WEB_SEARCH).apply {
+                    setPackage("com.google.android.googlequicksearchbox")
+                    putExtra(SearchManager.QUERY, query)
+                }
+            }
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             activity.startActivity(intent)
             val ret = JSObject()

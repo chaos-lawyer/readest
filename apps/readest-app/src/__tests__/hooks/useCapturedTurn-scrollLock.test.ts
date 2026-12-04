@@ -96,7 +96,7 @@ const h = vi.hoisted(() => ({
     getAttribute: vi.fn(() => null as string | null),
     hasAttribute: (name: string) => name === 'data-native-paper-commit' && h.nativeCommit,
     setAttribute: vi.fn(),
-    removeAttribute: () => {},
+    removeAttribute: vi.fn(),
     addEventListener(type: string, listener: EventListener) {
       const listeners = this.listeners.get(type) ?? new Set<EventListener>();
       listeners.add(listener);
@@ -181,7 +181,7 @@ vi.mock('@/app/reader/utils/capturedTurn', () => ({
   },
 }));
 
-import { useCapturedTurn } from '@/app/reader/hooks/useCapturedTurn';
+import { applyPageTurnAttributes, useCapturedTurn } from '@/app/reader/hooks/useCapturedTurn';
 import { dispatchTouchInterceptors } from '@/app/reader/hooks/useTouchInterceptor';
 import {
   beginLayeredTurnTouch,
@@ -257,6 +257,8 @@ beforeEach(() => {
   h.settingsDialogOpen = false;
   h.settingsListeners.clear();
   h.viewSettings.pageTurnStyle = 'curl';
+  h.viewSettings.swipeLeftAction = 'default';
+  h.viewSettings.swipeRightAction = 'default';
   h.isFixedLayout = false;
   h.format = 'EPUB';
   h.viewSettings.zoomLevel = 100;
@@ -276,6 +278,20 @@ afterEach(() => {
 });
 
 describe('useCapturedTurn scroll-lock gate', () => {
+  test('hands default Android right swipes to the app instead of either native turn path', () => {
+    h.android = true;
+    h.viewSettings.swipeRightAction = undefined;
+    const view = makeView();
+    applyPageTurnAttributes(view, h.viewSettings, false);
+    expect(h.renderer.setAttribute).toHaveBeenCalledWith('no-swipe', '');
+    expect(h.renderer.removeAttribute).toHaveBeenCalledWith('captured-turn-style');
+
+    renderHook(() => useCapturedTurn('book-1', { current: view }));
+    dispatchTouchInterceptors('book-1', detail('start', 0, 0, 0, 150));
+    expect(dispatchTouchInterceptors('book-1', detail('move', 90, 0, 30, 150))).toBe(false);
+    expect(h.controller.beginDrag).not.toHaveBeenCalled();
+  });
+
   test('invalidates native sheets when fonts settle without a relocation', async () => {
     vi.resetModules();
     const { useCapturedTurn: useFreshCapturedTurn } = await import(

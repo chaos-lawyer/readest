@@ -421,16 +421,25 @@ class AIStore {
     });
   }
 
-  async saveMessage(message: AIMessage): Promise<void> {
+  async saveConversationMessage(message: AIMessage): Promise<string | undefined> {
     const db = await this.openDB();
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(MESSAGES_STORE, 'readwrite');
-      tx.objectStore(MESSAGES_STORE).put(message);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => {
-        aiLogger.store.error('saveMessage', tx.error?.message || 'TX error');
-        reject(tx.error);
+      const tx = db.transaction([CONVERSATIONS_STORE, MESSAGES_STORE], 'readwrite');
+      const conversations = tx.objectStore(CONVERSATIONS_STORE);
+      const request = conversations.get(message.conversationId);
+      let bookHash: string | undefined;
+      request.onsuccess = () => {
+        const conversation = request.result as AIConversation | undefined;
+        if (!conversation) return;
+        bookHash = conversation.bookHash;
+        conversations.put({ ...conversation, updatedAt: Date.now() });
+        tx.objectStore(MESSAGES_STORE).put(message);
       };
+      tx.oncomplete = () => {
+        if (bookHash) this.conversationCache.delete(bookHash);
+        resolve(bookHash);
+      };
+      tx.onabort = () => reject(tx.error);
     });
   }
 

@@ -93,6 +93,81 @@ describe('WordFlow chapter regression baseline', () => {
   });
 });
 
+describe('WordFlow ignored terms', () => {
+  const hoverWord = (span: HTMLElement) => {
+    span.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+  };
+  const delay = DEFAULT_WORDFLOW_SETTINGS.hoverDelayMs;
+  const ignoreTake = () =>
+    useWordFlowStore.setState((state) => ({
+      statusMap: new Map([['take', WF_STATUS.IGNORED]]),
+      entriesVersion: state.entriesVersion + 1,
+    }));
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    doc.body.innerHTML = '<p>Take a look.</p>';
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('skips hover for an ignored word and preserves click and selection lookup', () => {
+    ignoreTake();
+    attachWordFlowToDocument(doc, options);
+    const take = spans(doc)[0]!;
+    hoverWord(take);
+    vi.advanceTimersByTime(delay);
+    expect(useWordFlowStore.getState().activeLookup).toBeNull();
+
+    take.click();
+    expect(useWordFlowStore.getState().activeLookup).toMatchObject({
+      term: 'take',
+      trigger: 'click',
+    });
+    useWordFlowStore.getState().closeLookup();
+
+    doc.getSelection()!.selectAllChildren(take);
+    doc.dispatchEvent(new KeyboardEvent('keydown', { key: 'q', cancelable: true }));
+    expect(useWordFlowStore.getState().activeLookup).toMatchObject({
+      term: 'take',
+      trigger: 'click',
+    });
+  });
+
+  it('keeps the full-phrase hover lookup for a transparent ignored phrase', async () => {
+    doc.body.innerHTML = '<p>Take into account.</p>';
+    await refreshVocabulary({ ...makePhrase('take into account'), status: WF_STATUS.IGNORED });
+    attachWordFlowToDocument(doc, options);
+    hoverWord(spans(doc)[0]!);
+    vi.advanceTimersByTime(delay);
+    expect(useWordFlowStore.getState().activeLookup).toMatchObject({
+      term: 'take into account',
+      trigger: 'hover',
+    });
+  });
+
+  it('cancels a pending hover when the status becomes ignored', () => {
+    attachWordFlowToDocument(doc, options);
+    hoverWord(spans(doc)[0]!);
+    vi.advanceTimersByTime(delay - 1);
+    ignoreTake();
+    vi.advanceTimersByTime(1);
+    expect(useWordFlowStore.getState().activeLookup).toBeNull();
+  });
+
+  it.each([false, true])('closes an ignored hover unless pinned (pinned=%s)', (pinned) => {
+    attachWordFlowToDocument(doc, options);
+    hoverWord(spans(doc)[0]!);
+    vi.advanceTimersByTime(delay);
+    expect(useWordFlowStore.getState().activeLookup?.trigger).toBe('hover');
+    useWordFlowStore.getState().setLookupPinned(pinned);
+    ignoreTake();
+    expect(Boolean(useWordFlowStore.getState().activeLookup)).toBe(pinned);
+  });
+});
+
 describe('WordFlow EPUB positioning', () => {
   it('resolves a CFI saved before WordFlow wrapping and serializes the same text offsets', () => {
     doc.body.innerHTML = '<p>Take into account.</p>';

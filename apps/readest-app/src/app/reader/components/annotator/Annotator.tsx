@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { RiDeleteBinLine } from 'react-icons/ri';
+import { invoke } from '@tauri-apps/api/core';
 
 import * as CFI from 'foliate-js/epubcfi.js';
 import { useEnv } from '@/context/EnvContext';
@@ -26,12 +27,16 @@ import { useDictionaryDockStore } from '@/store/dictionaryDockStore';
 import { saveSysSettings } from '@/helpers/settings';
 import { useCustomDictionaryStore } from '@/store/customDictionaryStore';
 import { useVocabularyStore } from '@/store/vocabularyStore';
+import { useWordFlowStore } from '@/wordflow/store';
+import { extractSentenceFromNode, getWordFlowSelectionTerm } from '@/wordflow/normalization';
 import { isSystemDictionaryEnabled } from '@/services/dictionaries/registry';
 import {
   invokeSystemDictionary,
   isSystemDictionarySupported,
 } from '@/services/dictionaries/systemDictionary';
 import { buildSelectionContext } from '@/services/dictionaries/contextDictionary';
+import { openBookAssistant } from '../../utils/openBookAssistant';
+import { PiRobot } from 'react-icons/pi';
 import { getContextTranslator } from '@/services/dictionaries/providers/contextProvider';
 import type { DictionarySelectionContext } from '@/services/dictionaries/types';
 import { setXRayLookup, useXRayStore } from '@/services/xray/xrayService';
@@ -80,6 +85,7 @@ import { formatCitation, getPublishedYear, getTocPathLabels } from '@/utils/cita
 import { AnnotationLinkType, buildAnnotationUrl } from '@/utils/deeplink';
 import { DEFAULT_NOTE_EXPORT_CONFIG } from '@/services/constants';
 import { canShareText, shareSelectedText } from '@/utils/share';
+import { openExternalUrl } from '@/utils/open';
 import {
   getToolbarToolTypes,
   shouldShowHighlightOptions,
@@ -402,15 +408,21 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
   const globalToggleActive = !!currentAnnotation?.global;
   const annotPopupMaxWidth = Math.min(useResponsiveSize(300), maxWidth);
   const annotPopupToolSize = useResponsiveSize(44);
+  const wordFlowEnabled = useWordFlowStore((state) => state.settings.enabled);
+  const wordFlowTerm =
+    appService?.isAndroidApp && wordFlowEnabled ? getWordFlowSelectionTerm(selection?.text) : '';
   const toolbarToolTypes = getToolbarToolTypes(
     viewSettings.annotationToolbarItems,
     canShare,
     isSystemDictionarySupported(),
+    !!wordFlowTerm,
   );
-  const highlightOptionsGap = toolbarToolTypes.length <= 4 ? 4 : 8;
+  const canAskAI = !!settings.aiSettings?.enabled && !!selection?.text.trim();
+  const toolbarToolCount = toolbarToolTypes.length + Number(canAskAI);
+  const highlightOptionsGap = toolbarToolCount <= 4 ? 4 : 8;
   // Three 30px styles, a four- or five-color pill (100px or 122px), and three gaps;
   // the global toggle adds a 30px button and a gap. Keep in sync with HighlightOptions.
-  const colorStripMinWidth = toolbarToolTypes.length <= 4 ? 100 : 122;
+  const colorStripMinWidth = toolbarToolCount <= 4 ? 100 : 122;
   const highlightOptionsMinWidth = useResponsiveSize(
     90 +
       colorStripMinWidth +
@@ -423,7 +435,7 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
       ? annotPopupMaxWidth
       : Math.min(
           Math.max(
-            Math.max(toolbarToolTypes.length, 1) * annotPopupToolSize,
+            Math.max(toolbarToolCount, 1) * annotPopupToolSize,
             highlightOptionsAvailable ? highlightOptionsMinWidth : 0,
           ),
           annotPopupMaxWidth,
@@ -2089,6 +2101,31 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
     eventDispatcher.dispatch('search-term', { term, bookKey });
   };
 
+  const handleGoogleSearch = async () => {
+    const query = selection?.text.trim();
+    if (!query) return;
+
+    const url = new URL('https://www.google.com/search');
+    url.searchParams.set('q', query);
+    handleDismissPopupAndSelection();
+
+    // Android's web search intent can navigate directly when the query starts with a URL.
+    if (appService?.isAndroidApp && !/^https?:\/\//i.test(query)) {
+      try {
+        const { success } = await invoke<{ success: boolean }>(
+          'plugin:native-bridge|open_external_url',
+          {
+            payload: { url: url.href, googleSearchQuery: query },
+          },
+        );
+        if (success) return;
+      } catch {
+        // Fall back to the browser if the Google app or native launcher is unavailable.
+      }
+    }
+    openExternalUrl(url.href);
+  };
+
   /** Whether the lookup was shown in the Notebook's Dictionary tab. */
   const handleDictionary = () => {
     if (!selection || !selection.text) return false;
@@ -2864,6 +2901,26 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
     if (!def) return null;
     const { label, Icon } = def;
     switch (type) {
+      case 'wordflow':
+        return {
+          tooltipText: _(label),
+          Icon,
+          onClick: () => {
+            const wordFlow = useWordFlowStore.getState();
+            if (!selection || !wordFlowTerm || !wordFlow.settings.enabled) return;
+            const displayForm = selection.text.trim();
+            const sentence = extractSentenceFromNode(selection.range.startContainer, displayForm);
+            handleDismissPopupAndSelection();
+            wordFlow.openLookup({
+              term: wordFlowTerm,
+              displayForm,
+              sentence,
+              bookKey,
+              bookTitle: bookData.book?.title || '',
+              trigger: 'click',
+            });
+          },
+        };
       case 'copy':
         return { tooltipText: _(label), Icon, onClick: handleCopy };
       case 'copylink':
@@ -2889,6 +2946,8 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
         };
       case 'search':
         return { tooltipText: _(label), Icon, onClick: handleSearch };
+      case 'googlesearch':
+        return { tooltipText: _(label), Icon, onClick: () => void handleGoogleSearch() };
       case 'dictionary':
         return { tooltipText: _(label), Icon, onClick: handleDictionary };
       case 'systemdictionary':
@@ -2936,6 +2995,21 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
   const toolButtons = toolbarToolTypes
     .map(buildToolButton)
     .filter((button): button is NonNullable<typeof button> => button !== null);
+  if (canAskAI && selection) {
+    toolButtons.unshift({
+      tooltipText: _('Ask AI about selection'),
+      Icon: PiRobot,
+      onClick: () => {
+        const context = buildSelectionContext(selection.range, 500);
+        openBookAssistant(bookKey, {
+          ...context,
+          cfi: selection.cfi,
+          text: selection.text.trim().slice(0, 1600),
+        });
+        handleDismissPopupAndSelection();
+      },
+    });
+  }
 
   // The lookup popups never deselect (handleDictionary / handleTranslation /
   // handleProofread only flip popup flags), so a genuine selection is still

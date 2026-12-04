@@ -2,19 +2,14 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, fireEvent } from '@testing-library/react';
 
-/**
- * A toolbar syncs across devices, but Share and the System Dictionary tool
- * (#6728) exist only on some. Editing the toolbar on a device that hides one
- * must keep it in the saved list, so the device that offers it still has it.
- */
-
 const h = vi.hoisted(() => ({
   saveViewSettings: vi.fn(),
-  items: ['copy', 'share', 'systemdictionary'],
+  isAndroidApp: false,
+  items: ['copy', 'share', 'systemdictionary', 'wordflow'],
 }));
 
 vi.mock('@/context/EnvContext', () => ({
-  useEnv: () => ({ envConfig: {}, appService: {} }),
+  useEnv: () => ({ envConfig: {}, appService: { isAndroidApp: h.isAndroidApp } }),
 }));
 
 vi.mock('@/hooks/useTranslation', () => ({
@@ -45,17 +40,55 @@ vi.mock('@/services/dictionaries/systemDictionary', () => ({
 
 import AnnotationToolbarCustomizer from '@/components/settings/AnnotationToolbarCustomizer';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  h.isAndroidApp = false;
+  h.saveViewSettings.mockClear();
+});
 
 describe('AnnotationToolbarCustomizer on a device that hides some tools', () => {
-  it('shows neither hidden tool and keeps both in the saved toolbar', () => {
+  it('hides unsupported tools and keeps them in the saved toolbar', () => {
     const { getByText, queryByRole } = render(
       <AnnotationToolbarCustomizer bookKey='test' onBack={() => {}} />,
     );
     expect(queryByRole('button', { name: 'Share' })).toBeNull();
     expect(queryByRole('button', { name: 'System Dictionary' })).toBeNull();
+    expect(queryByRole('button', { name: 'Look Up in WordFlow' })).toBeNull();
 
     fireEvent.click(getByText('Clear all'));
-    expect(h.saveViewSettings.mock.lastCall?.[3]).toEqual(['share', 'systemdictionary']);
+    expect(h.saveViewSettings.mock.lastCall?.[3]).toEqual([
+      'share',
+      'systemdictionary',
+      'wordflow',
+    ]);
   });
+});
+
+it('moves WordFlow out of and back into the Android toolbar', () => {
+  h.isAndroidApp = true;
+  const { getByRole } = render(<AnnotationToolbarCustomizer bookKey='test' onBack={() => {}} />);
+  fireEvent.click(getByRole('button', { name: 'Look Up in WordFlow' }));
+  expect(h.saveViewSettings.mock.lastCall?.[3]).toEqual(['copy', 'share', 'systemdictionary']);
+
+  fireEvent.click(getByRole('button', { name: 'Look Up in WordFlow' }));
+  expect(h.saveViewSettings.mock.lastCall?.[3]).toEqual([
+    'copy',
+    'wordflow',
+    'share',
+    'systemdictionary',
+  ]);
+});
+
+it('adds Google Search to an existing toolbar from the available tools', () => {
+  const { getByRole } = render(<AnnotationToolbarCustomizer bookKey='test' onBack={() => {}} />);
+
+  fireEvent.click(getByRole('button', { name: 'Google Search' }));
+
+  expect(h.saveViewSettings.mock.lastCall?.[3]).toEqual([
+    'copy',
+    'googlesearch',
+    'share',
+    'systemdictionary',
+    'wordflow',
+  ]);
 });

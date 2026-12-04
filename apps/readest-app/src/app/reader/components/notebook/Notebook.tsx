@@ -11,6 +11,7 @@ import { useAIChatStore } from '@/store/aiChatStore';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useThemeStore } from '@/store/themeStore';
 import { useEnv } from '@/context/EnvContext';
+import { isTauriAppPlatform } from '@/services/environment';
 import { useSwipeToDismiss } from '@/hooks/useSwipeToDismiss';
 import { usePanelResize } from '@/hooks/usePanelResize';
 import { eventDispatcher } from '@/utils/event';
@@ -26,6 +27,7 @@ import {
   useNotebookDocumentCoordinator,
 } from '../../hooks/useNotebookDocumentCoordinator';
 import AIAssistant from './AIAssistant';
+import { BookAssistant } from './BookAssistant';
 import DictionaryView from './DictionaryView';
 import NotebookHeader from './Header';
 import NotebookEditor from './NotebookEditor';
@@ -61,7 +63,18 @@ const Notebook: React.FC = () => {
   const updateBooknotes = useBookDataStore((s) => s.updateBooknotes);
   const saveConfig = useBookDataStore((s) => s.saveConfig);
   const { getViewSettings } = useReaderStore();
-  const { activeConversationId } = useAIChatStore();
+  const activeConversationId = useAIChatStore((state) => state.activeConversationId);
+  const assistantSelection = useNotebookStore((state) => state.assistantSelection);
+  const [showReedy, setShowReedy] = useState(false);
+  const aiSettings = settings.aiSettings;
+  const reedy = isTauriAppPlatform() && aiSettings?.enabled && aiSettings.reedy?.enabled;
+  const useReedy = reedy && showReedy && !assistantSelection;
+
+  useEffect(() => {
+    // Opening again or asking from a selection starts with the book assistant.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (!isNotebookVisible || assistantSelection) setShowReedy(false);
+  }, [isNotebookVisible, assistantSelection]);
 
   useNotebookDocumentCoordinator(sideBarBookKey);
 
@@ -290,7 +303,24 @@ const Notebook: React.FC = () => {
         </div>
         {notebookActiveTab === 'ai' ? (
           <div className='flex min-h-0 flex-1 flex-col'>
-            <AIAssistant key={activeConversationId ?? 'new'} bookKey={sideBarBookKey} />
+            {!aiSettings?.enabled ? (
+              <div className='flex h-full items-center justify-center p-4'>
+                <p className='text-base-content/70 text-sm'>{_('Enable AI in Settings')}</p>
+              </div>
+            ) : useReedy ? (
+              <AIAssistant key={activeConversationId ?? 'new'} bookKey={sideBarBookKey} />
+            ) : (
+              <BookAssistant key={sideBarBookKey} bookKey={sideBarBookKey} settings={aiSettings} />
+            )}
+            {reedy && !assistantSelection && (
+              <button
+                type='button'
+                className='btn btn-ghost btn-sm self-end'
+                onClick={() => setShowReedy(!showReedy)}
+              >
+                {useReedy ? _('Book Assistant') : _('Reedy Retrieval (Beta)')}
+              </button>
+            )}
           </div>
         ) : notebookActiveTab === 'dictionary' ? (
           <DictionaryView />

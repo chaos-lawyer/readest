@@ -1,3 +1,4 @@
+import type { AssistantSelection } from '@/services/ai/bookAssistant/bookContext';
 import { create } from 'zustand';
 import { BookNote } from '@/types/book';
 import { TextSelection } from '@/utils/sel';
@@ -7,6 +8,8 @@ export type NotebookTab = 'notes' | 'ai' | 'dictionary' | 'xray';
 interface NotebookState {
   notebookWidth: string;
   isNotebookVisible: boolean;
+  assistantSelection: { bookKey: string; selection: AssistantSelection } | null;
+  setAssistantSelection: (value: NotebookState['assistantSelection']) => void;
   isNotebookPinned: boolean;
   notebookActiveTab: NotebookTab;
   notebookNewAnnotation: TextSelection | null;
@@ -35,6 +38,8 @@ interface NotebookState {
 export const useNotebookStore = create<NotebookState>((set, get) => ({
   notebookWidth: '',
   isNotebookVisible: false,
+  assistantSelection: null,
+  setAssistantSelection: (assistantSelection) => set({ assistantSelection }),
   isNotebookPinned: false,
   notebookActiveTab: 'notes',
   notebookNewAnnotation: null,

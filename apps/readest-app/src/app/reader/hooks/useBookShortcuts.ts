@@ -29,6 +29,7 @@ import useShortcuts from '@/hooks/useShortcuts';
 import { loadShortcuts } from '@/helpers/shortcuts';
 import { matchesShortcut } from '@/utils/shortcutKeys';
 import useBooksManager from './useBooksManager';
+import { openReaderTableOfContents } from '../utils/readerTableOfContents';
 import { getReadingRulerMoveDirection, isReadingRulerMoveKey } from '../utils/readingRuler';
 
 interface UseBookShortcutsProps {
@@ -37,15 +38,11 @@ interface UseBookShortcutsProps {
 }
 
 const useBookShortcuts = ({ sideBarBookKey, bookKeys }: UseBookShortcutsProps) => {
-  const { getView, getViewState, getViewSettings, setViewSettings, setHoveredBookKey } =
-    useReaderStore();
-  const { toggleSideBar, setSideBarBookKey, setSideBarVisible, setSearchBarVisible } =
-    useSidebarStore();
+  const { getView, getViewState, getViewSettings, setViewSettings } = useReaderStore();
+  const { toggleSideBar, setSideBarBookKey } = useSidebarStore();
   const { settings, setSettingsDialogOpen, setSettingsDialogBookKey } = useSettingsStore();
   const { envConfig } = useEnv();
   const getBookData = useBookDataStore((s) => s.getBookData);
-  const getConfig = useBookDataStore((s) => s.getConfig);
-  const setConfig = useBookDataStore((s) => s.setConfig);
   const { toggleNotebook } = useNotebookStore();
   const { getNextBookKey } = useBooksManager();
   const lastParagraphToggleRef = useRef(0);
@@ -101,27 +98,7 @@ const useBookShortcuts = ({ sideBarBookKey, bookKeys }: UseBookShortcutsProps) =
         : null;
     const bookKey = eventBookKey || sideBarBookKey;
     if (!bookKey) return false;
-    const config = getConfig(bookKey);
-    const {
-      isSideBarPinned,
-      isSideBarVisible,
-      sideBarBookKey: visibleBookKey,
-    } = useSidebarStore.getState();
-    const isCurrentTableOfContents =
-      isSideBarVisible && visibleBookKey === bookKey && config?.viewSettings?.sideBarTab === 'toc';
-    if (isCurrentTableOfContents) {
-      if (!isSideBarPinned) setSideBarVisible(false);
-      return true;
-    }
-    if (config?.viewSettings) {
-      setConfig(bookKey, {
-        viewSettings: { ...config.viewSettings, sideBarTab: 'toc' },
-      });
-    }
-    setSideBarBookKey(bookKey);
-    setSearchBarVisible(false);
-    setHoveredBookKey('');
-    setSideBarVisible(true);
+    openReaderTableOfContents(bookKey, true);
     return true;
   };
 

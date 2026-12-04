@@ -18,12 +18,14 @@ describe('annotationToolbar helpers', () => {
     expect(ALL_ANNOTATION_TOOL_TYPES).toEqual(annotationToolButtons.map((b) => b.type));
   });
 
-  test('default toolbar is the eight non-share tools in canonical order', () => {
+  test('default toolbar includes the standard tools in canonical order', () => {
     expect(DEFAULT_ANNOTATION_TOOLBAR_ITEMS).toEqual([
+      'wordflow',
       'copy',
       'highlight',
       'annotate',
       'search',
+      'googlesearch',
       'dictionary',
       'translate',
       'tts',
@@ -43,7 +45,9 @@ describe('annotationToolbar helpers', () => {
   });
 
   test('getToolbarToolTypes preserves order and falls back to default when undefined', () => {
-    expect(getToolbarToolTypes(undefined, true)).toEqual(DEFAULT_ANNOTATION_TOOLBAR_ITEMS);
+    expect(getToolbarToolTypes(undefined, true, false, true)).toEqual(
+      DEFAULT_ANNOTATION_TOOLBAR_ITEMS,
+    );
     expect(getToolbarToolTypes(['search', 'copy'], true)).toEqual(['search', 'copy']);
   });
 
@@ -62,6 +66,7 @@ describe('annotationToolbar helpers', () => {
       'highlight',
       'annotate',
       'search',
+      'googlesearch',
       'dictionary',
       'contextdictionary',
       'xray',
@@ -95,6 +100,17 @@ describe('annotationToolbar helpers', () => {
       'systemdictionary',
     ]);
     expect(getToolbarToolTypes(['copy', 'systemdictionary'], true, false)).toEqual(['copy']);
+  });
+
+  test('WordFlow is available on Android and follows the saved order', () => {
+    expect(getToolbarToolTypes(undefined, true)).not.toContain('wordflow');
+    expect(getAvailableToolTypes(['copy'], true)).not.toContain('wordflow');
+    expect(getAvailableToolTypes(['copy'], true, false, true)).toContain('wordflow');
+    expect(getToolbarToolTypes(['copy', 'wordflow'], true, false, true)).toEqual([
+      'copy',
+      'wordflow',
+    ]);
+    expect(getToolbarToolTypes(['copy'], true, false, true)).toEqual(['copy']);
   });
 
   test('quotecard is opt-in and offered even when text share is unavailable', () => {

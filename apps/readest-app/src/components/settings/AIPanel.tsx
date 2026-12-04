@@ -75,6 +75,7 @@ const AIPanel: React.FC = () => {
   const aiSettings: AISettings = settings?.aiSettings ?? DEFAULT_AI_SETTINGS;
 
   const [enabled, setEnabled] = useState(aiSettings.enabled);
+  const [systemPrompt, setSystemPrompt] = useState(aiSettings.systemPrompt ?? '');
   const [reedyEnabled, setReedyEnabled] = useState(aiSettings.reedy?.enabled ?? false);
   const [reedyAgentRuntime, setReedyAgentRuntime] = useState(
     (aiSettings.reedy?.runtime ?? 'mvp') === 'agent',
@@ -407,10 +408,34 @@ const AIPanel: React.FC = () => {
     <div className='my-4 w-full space-y-6'>
       <BoxedList title={_('AI Assistant')}>
         <SettingsSwitchRow
+          data-setting-id='settings.ai.enabled'
           label={_('Enable AI Assistant')}
           checked={enabled}
           onChange={() => setEnabled(!enabled)}
         />
+        <SettingsSwitchRow
+          label={_('Spoiler protection')}
+          checked={aiSettings.spoilerProtection}
+          disabled={!enabled}
+          onChange={() => void saveAiSetting('spoilerProtection', !aiSettings.spoilerProtection)}
+        />
+        <div className='flex flex-col gap-2 pe-4 py-3'>
+          <label htmlFor='book-assistant-system-prompt'>{_('System Prompt')}</label>
+          <textarea
+            id='book-assistant-system-prompt'
+            rows={3}
+            maxLength={2400}
+            disabled={!enabled}
+            className='textarea eink-bordered w-full'
+            value={systemPrompt}
+            onChange={(event) => setSystemPrompt(event.target.value)}
+            onBlur={() => {
+              if (systemPrompt !== (aiSettings.systemPrompt ?? '')) {
+                void saveAiSetting('systemPrompt', systemPrompt);
+              }
+            }}
+          />
+        </div>
       </BoxedList>
 
       <BoxedList title={_('Provider')} className={disabledSection}>

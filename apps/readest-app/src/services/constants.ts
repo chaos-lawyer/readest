@@ -409,6 +409,8 @@ export const DEFAULT_BOOK_LAYOUT: BookLayout = {
   noContinuousScroll: false,
   disableClick: false,
   disableSwipe: false,
+  swipeLeftAction: 'default',
+  swipeRightAction: 'open-toc',
   disablePullDownToBookmark: false,
   fullscreenClickArea: false,
   swapClickArea: false,

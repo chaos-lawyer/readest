@@ -29,6 +29,11 @@ export function isEnglishWord(text?: string | null): boolean {
   return /^[a-z]+(?:'[a-z]+)?(?:-[a-z]+)*$/i.test(normalized);
 }
 
+export function getWordFlowSelectionTerm(text?: string | null): string {
+  const term = normalizeTerm(text);
+  return isEnglishWord(term) || isEnglishPhrase(term) ? term : '';
+}
+
 export function stringHash(str?: string | null): string {
   let hash = 0;
   if (!str || str.length === 0) return hash.toString(36);

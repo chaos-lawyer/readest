@@ -12,11 +12,13 @@ export const supportsProofread = (format: BookFormat | undefined): boolean =>
 // Canonical order of every annotation tool. Kept in sync with
 // `annotationToolButtons` in AnnotationTools.tsx (asserted by a unit test).
 export const ALL_ANNOTATION_TOOL_TYPES: AnnotationToolType[] = [
+  'wordflow',
   'copy',
   'copylink',
   'highlight',
   'annotate',
   'search',
+  'googlesearch',
   'dictionary',
   'contextdictionary',
   'xray',
@@ -28,7 +30,7 @@ export const ALL_ANNOTATION_TOOL_TYPES: AnnotationToolType[] = [
   'quotecard',
 ];
 
-// Default toolbar: the eight pre-existing tools in their original order.
+// Default toolbar: WordFlow on eligible Android selections, followed by the standard tools.
 // 'share' starts hidden in the Available tray per the #4014 design, and
 // 'copylink' is opt-in the same way (#5452) — a niche action most readers
 // never need, reachable by adding it in Customize Toolbar. So is
@@ -37,10 +39,12 @@ export const ALL_ANNOTATION_TOOL_TYPES: AnnotationToolType[] = [
 // while Dictionary keeps the in-app dictionaries (#6728), and 'vocabulary', which
 // saves the word to the vocabulary list without opening the dictionary.
 export const DEFAULT_ANNOTATION_TOOLBAR_ITEMS: AnnotationToolType[] = [
+  'wordflow',
   'copy',
   'highlight',
   'annotate',
   'search',
+  'googlesearch',
   'dictionary',
   'translate',
   'tts',
@@ -62,18 +66,24 @@ const sanitize = (items: AnnotationToolType[] | undefined): AnnotationToolType[]
   return out;
 };
 
-// Share needs a share sheet, and the system dictionary tool the macOS, iOS or
-// Android handoff: elsewhere neither is offered.
-const isOffered = (type: AnnotationToolType, canShare: boolean, canLookUpSystem: boolean) =>
-  (canShare || type !== 'share') && (canLookUpSystem || type !== 'systemdictionary');
+const isOffered = (
+  type: AnnotationToolType,
+  canShare: boolean,
+  canLookUpSystem: boolean,
+  canLookUpWordFlow: boolean,
+) =>
+  (canShare || type !== 'share') &&
+  (canLookUpSystem || type !== 'systemdictionary') &&
+  (canLookUpWordFlow || type !== 'wordflow');
 
 // Visible tools to render in the live selection toolbar, in order.
 export const getToolbarToolTypes = (
   items: AnnotationToolType[] | undefined,
   canShare: boolean,
   canLookUpSystem = false,
+  canLookUpWordFlow = false,
 ): AnnotationToolType[] =>
-  sanitize(items).filter((type) => isOffered(type, canShare, canLookUpSystem));
+  sanitize(items).filter((type) => isOffered(type, canShare, canLookUpSystem, canLookUpWordFlow));
 
 // One-tap highlighting (#5983): whenever the highlight tool is on the toolbar,
 // the style/color strip shows as soon as text is selected, so picking a color
@@ -94,10 +104,11 @@ export const getAvailableToolTypes = (
   items: AnnotationToolType[] | undefined,
   canShare: boolean,
   canLookUpSystem = false,
+  canLookUpWordFlow = false,
 ): AnnotationToolType[] => {
   const visible = new Set(sanitize(items));
   return ALL_ANNOTATION_TOOL_TYPES.filter(
-    (type) => !visible.has(type) && isOffered(type, canShare, canLookUpSystem),
+    (type) => !visible.has(type) && isOffered(type, canShare, canLookUpSystem, canLookUpWordFlow),
   );
 };
 

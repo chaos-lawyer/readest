@@ -158,20 +158,21 @@ const AnnotationToolbarCustomizer: React.FC<AnnotationToolbarCustomizerProps> = 
 
   const canShare = canShareText(appService);
   const canLookUpSystem = isSystemDictionarySupported();
+  const canLookUpWordFlow = !!appService?.isAndroidApp;
 
-  // `share` is hidden on platforms that can't share (Windows/Linux desktop),
-  // and `systemdictionary` off macOS/iOS/Android. If the user enabled one on a
-  // device that offers it (e.g. their phone) and it synced here, we must not
-  // drop it just because the user edits the toolbar on this device — preserve
-  // it across persists so that device keeps it.
+  // Preserve saved tools that are unavailable on this device when editing a shared toolbar.
   const shownHere = getToolbarToolTypes(
     viewSettings.annotationToolbarItems,
     canShare,
     canLookUpSystem,
+    canLookUpWordFlow,
   );
-  const hiddenSaved = getToolbarToolTypes(viewSettings.annotationToolbarItems, true, true).filter(
-    (type) => !shownHere.includes(type),
-  );
+  const hiddenSaved = getToolbarToolTypes(
+    viewSettings.annotationToolbarItems,
+    true,
+    true,
+    true,
+  ).filter((type) => !shownHere.includes(type));
 
   const [items, setItems] = useState<Record<ZoneId, AnnotationToolType[]>>(() => ({
     toolbar: shownHere,
@@ -179,6 +180,7 @@ const AnnotationToolbarCustomizer: React.FC<AnnotationToolbarCustomizerProps> = 
       viewSettings.annotationToolbarItems,
       canShare,
       canLookUpSystem,
+      canLookUpWordFlow,
     ),
   }));
   // dnd-kit invokes onDragEnd with the handler captured at drag start, so the
@@ -229,7 +231,10 @@ const AnnotationToolbarCustomizer: React.FC<AnnotationToolbarCustomizerProps> = 
   // Commit a new toolbar order: keep the user's arrangement, recompute the
   // available tray as its canonical-order complement, and persist.
   const commit = (toolbar: AnnotationToolType[]) => {
-    setItems({ toolbar, available: getAvailableToolTypes(toolbar, canShare, canLookUpSystem) });
+    setItems({
+      toolbar,
+      available: getAvailableToolTypes(toolbar, canShare, canLookUpSystem, canLookUpWordFlow),
+    });
     persist(toolbar);
   };
 
@@ -248,7 +253,9 @@ const AnnotationToolbarCustomizer: React.FC<AnnotationToolbarCustomizerProps> = 
   // "Add all" rebuilds the toolbar in the canonical predefined order (not the
   // user's prior arrangement); "Clear all" empties it.
   const addAll = () =>
-    commit(getToolbarToolTypes(ALL_ANNOTATION_TOOL_TYPES, canShare, canLookUpSystem));
+    commit(
+      getToolbarToolTypes(ALL_ANNOTATION_TOOL_TYPES, canShare, canLookUpSystem, canLookUpWordFlow),
+    );
   const clearAll = () => commit([]);
 
   const handleDragStart = () => {

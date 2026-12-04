@@ -38,7 +38,17 @@ it('opens Manage Dictionaries from the Dictionary tab header', () => {
   });
 });
 
-it.each(['notes', 'ai', 'xray'] as const)('has no gear in the %s tab header', (tab) => {
+it('opens AI settings from the assistant header', () => {
+  renderHeader('ai');
+  fireEvent.click(screen.getByRole('button', { name: 'AI Settings' }));
+  expect(useSettingsStore.getState()).toMatchObject({
+    isSettingsDialogOpen: true,
+    settingsDialogBookKey: 'book-1',
+    activeSettingsItemId: 'settings.ai.enabled',
+  });
+});
+
+it.each(['notes', 'xray'] as const)('has no gear in the %s tab header', (tab) => {
   renderHeader(tab);
   expect(screen.queryByRole('button', { name: 'Manage Dictionaries' })).toBeNull();
   expect(screen.getAllByRole('button').map((b) => b.title)).toEqual(['Pin Notebook', 'Close']);

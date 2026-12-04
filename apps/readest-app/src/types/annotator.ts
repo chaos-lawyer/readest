@@ -1,9 +1,11 @@
 export type AnnotationToolType =
+  | 'wordflow'
   | 'copy'
   | 'copylink'
   | 'highlight'
   | 'annotate'
   | 'search'
+  | 'googlesearch'
   | 'dictionary'
   | 'contextdictionary'
   | 'xray'

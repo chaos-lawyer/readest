@@ -6,7 +6,7 @@ import type { AIConversation, AIMessage } from '@/services/ai/types';
 const mockGetConversations = vi.fn<(bookHash: string) => Promise<AIConversation[]>>();
 const mockGetMessages = vi.fn<(id: string) => Promise<AIMessage[]>>();
 const mockSaveConversation = vi.fn<(conv: AIConversation) => Promise<void>>();
-const mockSaveMessage = vi.fn<(msg: AIMessage) => Promise<void>>();
+const mockSaveConversationMessage = vi.fn<(msg: AIMessage) => Promise<string | undefined>>();
 const mockDeleteConversation = vi.fn<(id: string) => Promise<void>>();
 const mockUpdateConversationTitle = vi.fn<(id: string, title: string) => Promise<void>>();
 
@@ -17,7 +17,8 @@ vi.mock('@/services/ai/storage/aiStore', () => ({
     getMessages: (...args: Parameters<typeof mockGetMessages>) => mockGetMessages(...args),
     saveConversation: (...args: Parameters<typeof mockSaveConversation>) =>
       mockSaveConversation(...args),
-    saveMessage: (...args: Parameters<typeof mockSaveMessage>) => mockSaveMessage(...args),
+    saveConversationMessage: (...args: Parameters<typeof mockSaveConversationMessage>) =>
+      mockSaveConversationMessage(...args),
     deleteConversation: (...args: Parameters<typeof mockDeleteConversation>) =>
       mockDeleteConversation(...args),
     updateConversationTitle: (...args: Parameters<typeof mockUpdateConversationTitle>) =>
@@ -28,12 +29,14 @@ vi.mock('@/services/ai/storage/aiStore', () => ({
 import { useAIChatStore } from '@/store/aiChatStore';
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
+  mockGetConversations.mockResolvedValue([]);
   useAIChatStore.setState({
     activeConversationId: null,
     conversations: [],
     messages: [],
     isLoadingHistory: false,
+    historyError: false,
     currentBookHash: null,
   });
 });
@@ -208,7 +211,7 @@ describe('aiChatStore', () => {
   // ── addMessage ─────────────────────────────────────────────────
   describe('addMessage', () => {
     test('adds a message to current state', async () => {
-      mockSaveMessage.mockResolvedValue(undefined);
+      mockSaveConversationMessage.mockResolvedValue('book1');
       mockSaveConversation.mockResolvedValue(undefined);
 
       useAIChatStore.setState({
@@ -236,7 +239,7 @@ describe('aiChatStore', () => {
     });
 
     test('saves message to persistent store', async () => {
-      mockSaveMessage.mockResolvedValue(undefined);
+      mockSaveConversationMessage.mockResolvedValue('book1');
       mockSaveConversation.mockResolvedValue(undefined);
 
       useAIChatStore.setState({
@@ -253,58 +256,57 @@ describe('aiChatStore', () => {
         content: 'Response',
       });
 
-      expect(mockSaveMessage).toHaveBeenCalledTimes(1);
-      const savedMsg = mockSaveMessage.mock.calls[0]![0];
+      expect(mockSaveConversationMessage).toHaveBeenCalledTimes(1);
+      const savedMsg = mockSaveConversationMessage.mock.calls[0]![0];
       expect(savedMsg.content).toBe('Response');
       expect(savedMsg.role).toBe('assistant');
     });
 
-    test('updates conversation updatedAt when active conversation matches', async () => {
-      mockSaveMessage.mockResolvedValue(undefined);
-      mockSaveConversation.mockResolvedValue(undefined);
+    test('refreshes the book history after the atomic message write', async () => {
+      mockSaveConversationMessage.mockResolvedValue('book1');
+      mockGetConversations.mockResolvedValue([]);
+      useAIChatStore.setState({ activeConversationId: 'c1', currentBookHash: 'book1' });
+      await useAIChatStore.getState().addMessage({
+        conversationId: 'c1',
+        role: 'user',
+        content: 'msg',
+      });
+      expect(mockGetConversations).toHaveBeenCalledWith('book1');
+    });
 
-      const conv: AIConversation = {
-        id: 'c1',
-        bookHash: 'book1',
-        title: 'Conv',
+    test('does not show a late reply in a different conversation', async () => {
+      mockSaveConversationMessage.mockResolvedValue('book1');
+      mockGetConversations.mockResolvedValue([]);
+      useAIChatStore.setState({ activeConversationId: 'c2', currentBookHash: 'book1' });
+      await useAIChatStore.getState().addMessage({
+        conversationId: 'c1',
+        role: 'assistant',
+        content: 'late',
+      });
+      expect(useAIChatStore.getState().messages).toEqual([]);
+    });
+
+    test('regenerates a reply in place', async () => {
+      mockSaveConversationMessage.mockResolvedValue('book1');
+      mockGetConversations.mockResolvedValue([]);
+      const reply: AIMessage = {
+        conversationId: 'c1',
+        role: 'assistant',
+        content: 'old',
         createdAt: 100,
-        updatedAt: 100,
+        id: 'reply',
       };
       useAIChatStore.setState({
         activeConversationId: 'c1',
         currentBookHash: 'book1',
-        conversations: [conv],
+        messages: [reply],
       });
-
-      await useAIChatStore.getState().addMessage({
-        conversationId: 'c1',
-        role: 'user',
-        content: 'msg',
-      });
-
-      expect(mockSaveConversation).toHaveBeenCalledTimes(1);
-    });
-
-    test('does not update conversation when no active conversation', async () => {
-      mockSaveMessage.mockResolvedValue(undefined);
-
-      useAIChatStore.setState({
-        activeConversationId: null,
-        currentBookHash: null,
-        conversations: [],
-      });
-
-      await useAIChatStore.getState().addMessage({
-        conversationId: 'c1',
-        role: 'user',
-        content: 'msg',
-      });
-
-      expect(mockSaveConversation).not.toHaveBeenCalled();
+      await useAIChatStore.getState().addMessage({ ...reply, content: 'new' }, reply);
+      expect(useAIChatStore.getState().messages).toEqual([{ ...reply, content: 'new' }]);
     });
 
     test('appends multiple messages sequentially', async () => {
-      mockSaveMessage.mockResolvedValue(undefined);
+      mockSaveConversationMessage.mockResolvedValue('book1');
       mockSaveConversation.mockResolvedValue(undefined);
 
       useAIChatStore.setState({

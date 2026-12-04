@@ -2,9 +2,14 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { invoke } from '@tauri-apps/api/core';
+import { saveViewSettings } from '@/helpers/settings';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
-const platform = vi.hoisted(() => ({ isWindowsApp: false }));
+const platform = vi.hoisted(() => ({
+  isWindowsApp: false,
+  isAndroidApp: false,
+  isMobileApp: false,
+}));
 
 /**
  * Settings > Behavior > Device switches: Gamepad Support (issue #5979) and
@@ -22,7 +27,7 @@ const sysSettings: Record<string, unknown> = { gamepadEnabled: true };
 const view = { bookEink: false, globalEink: false };
 
 vi.mock('@/context/EnvContext', () => ({
-  useEnv: () => ({ envConfig: {}, appService: { isMobileApp: false, ...platform } }),
+  useEnv: () => ({ envConfig: {}, appService: platform }),
 }));
 
 vi.mock('@/hooks/useTranslation', () => ({
@@ -111,6 +116,9 @@ afterEach(() => {
   view.bookEink = false;
   view.globalEink = false;
   platform.isWindowsApp = false;
+  platform.isAndroidApp = false;
+  platform.isMobileApp = false;
+  vi.mocked(saveViewSettings).mockClear();
   vi.mocked(invoke).mockReset();
 });
 
@@ -231,5 +239,50 @@ describe('Settings > Behavior > Device > Hide Bookshelf Buttons', () => {
     render(<ControlPanel bookKey='test' onRegisterReset={() => {}} />);
 
     expect(hideButtonsSwitch()?.disabled).toBe(true);
+  });
+});
+
+describe('Android swipe action settings', () => {
+  it('shows separate defaults and saves the selected right swipe action on Android', () => {
+    platform.isAndroidApp = true;
+    render(<ControlPanel bookKey='test' onRegisterReset={() => {}} />);
+    const left = screen.getByRole('combobox', { name: 'Swipe Left' }) as HTMLSelectElement;
+    const right = screen.getByRole('combobox', { name: 'Swipe Right' }) as HTMLSelectElement;
+    expect(left.value).toBe('default');
+    expect(right.value).toBe('open-toc');
+
+    fireEvent.change(right, { target: { value: 'toggle-bookmark' } });
+    expect(saveViewSettings).toHaveBeenCalledWith(
+      {},
+      'test',
+      'swipeRightAction',
+      'toggle-bookmark',
+      false,
+      false,
+    );
+    expect(left.value).toBe('default');
+  });
+
+  it.each([true, false])('saves the assistant for both directions (Android %s)', (isAndroid) => {
+    platform.isAndroidApp = isAndroid;
+    platform.isMobileApp = true;
+    render(<ControlPanel bookKey='test' onRegisterReset={() => {}} />);
+    for (const [label, field] of [
+      ['Swipe Left', 'swipeLeftAction'],
+      ['Swipe Right', 'swipeRightAction'],
+    ]) {
+      const select = screen.getByRole('combobox', { name: label });
+      expect(select.querySelector('option[value="open-ai"]')?.textContent).toBe(
+        'Open AI Assistant',
+      );
+      fireEvent.change(select, { target: { value: 'open-ai' } });
+      expect(saveViewSettings).toHaveBeenCalledWith({}, 'test', field, 'open-ai', false, false);
+    }
+  });
+
+  it('hides gesture preferences on a desktop with no touch input', () => {
+    render(<ControlPanel bookKey='test' onRegisterReset={() => {}} />);
+    expect(screen.queryByRole('combobox', { name: 'Swipe Left' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Swipe Right' })).toBeNull();
   });
 });

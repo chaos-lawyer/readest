@@ -334,6 +334,8 @@ pub struct RequestManageStoragePermissionResponse {
 #[serde(rename_all = "camelCase")]
 pub struct OpenExternalUrlRequest {
     pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub google_search_query: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]

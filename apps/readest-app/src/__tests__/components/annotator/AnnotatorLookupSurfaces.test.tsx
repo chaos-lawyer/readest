@@ -14,10 +14,12 @@
  * surface on the frame it opened.
  */
 
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { eventDispatcher } from '@/utils/event';
 import type { TextSelection } from '@/utils/sel';
+import { useWordFlowStore } from '@/wordflow/store';
+import { DEFAULT_WORDFLOW_SETTINGS } from '@/wordflow/types';
 
 const h = vi.hoisted(() => ({
   actions: null as null | Record<string, () => boolean>,
@@ -50,6 +52,8 @@ const h = vi.hoisted(() => ({
   },
   updateBooknotes: vi.fn(),
   deselect: vi.fn(),
+  openExternalUrl: vi.fn(),
+  invoke: vi.fn(),
   restoreSelectionRange: vi.fn(() => true),
   lookupSettings: {
     providerEnabled: {} as Record<string, boolean>,
@@ -63,7 +67,7 @@ const h = vi.hoisted(() => ({
   // An unsigned JWT on the pro plan; null is a signed-out, free reader.
   token: 'eyJhbGciOiJub25lIn0.eyJwbGFuIjoicHJvIn0.sig' as string | null,
   isTextSelected: { current: true },
-  appService: {} as { isIOSApp?: boolean },
+  appService: {} as { isIOSApp?: boolean; isAndroidApp?: boolean },
   onNativeTouch: null as null | ((ev: { type: string; x: number; y: number }) => void),
   // Swapped per test: the fixed-layout branch of `onLoad` used to wire PDF-only
   // listeners, so a regression there is only visible with this on.
@@ -86,6 +90,15 @@ const settings = {
     highlightStyles: { highlight: 'yellow', underline: 'green', squiggly: 'blue' },
   },
 };
+
+vi.mock('@tauri-apps/api/core', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@tauri-apps/api/core')>()),
+  invoke: h.invoke,
+}));
+
+vi.mock('@/utils/open', () => ({
+  openExternalUrl: h.openExternalUrl,
+}));
 
 vi.mock('@/hooks/useShortcuts', () => ({
   default: (actions: Record<string, () => boolean>) => {
@@ -127,7 +140,7 @@ vi.mock('@/store/bookDataStore', () => {
     setConfig: h.setConfig,
     saveConfig: h.saveConfig,
     getBookData: () => ({
-      book: { format: h.book.format, primaryLanguage: 'en' },
+      book: { format: h.book.format, primaryLanguage: 'en', title: 'Test Book' },
       bookDoc: { metadata: { language: 'en' } },
       isFixedLayout: h.book.isFixedLayout,
     }),
@@ -461,10 +474,104 @@ beforeEach(() => {
   h.viewSettings.keepSelectionAfterLookup = false;
   useDictionaryDockStore.setState({ lookup: null, isDocked: false });
   useXRayStore.setState({ lookup: null, isDocked: false });
+  useWordFlowStore.setState({ settings: DEFAULT_WORDFLOW_SETTINGS, activeLookup: null });
   vi.clearAllMocks();
 });
 
 afterEach(cleanup);
+
+test.each([
+  [false, 'C++ & 中文 #1?'],
+  [true, 'https://example.com/?a=1&b=2'],
+])('Google Search keeps selected text as one browser query (Android: %s)', async (android, term) => {
+  h.appService = { isAndroidApp: android };
+  h.viewSettings.annotationToolbarItems = ['search', 'googlesearch'];
+  render(<Annotator bookKey='book-1' contentInsets={{ top: 0, right: 0, bottom: 0, left: 0 }} />);
+  await selectText(term);
+
+  expect(screen.getByRole('button', { name: 'Search' })).toBeTruthy();
+  expect(h.openExternalUrl).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Google Search' }));
+
+  expect(h.invoke).not.toHaveBeenCalled();
+  expect(h.openExternalUrl).toHaveBeenCalledOnce();
+  const url = new URL(h.openExternalUrl.mock.lastCall![0]);
+  expect(url.origin + url.pathname).toBe('https://www.google.com/search');
+  expect(Array.from(url.searchParams)).toEqual([['q', term]]);
+  expect(url.hash).toBe('');
+  expect(h.deselect).toHaveBeenCalled();
+  expect(screen.queryByTestId('annotation-toolbar')).toBeNull();
+});
+
+test.each([
+  true,
+  false,
+])('Android Google Search handles native launch success (%s)', async (success) => {
+  h.appService = { isAndroidApp: true };
+  h.viewSettings.annotationToolbarItems = ['googlesearch'];
+  if (success) h.invoke.mockResolvedValueOnce({ success: true });
+  else h.invoke.mockRejectedValueOnce(new Error('Native opener unavailable'));
+
+  render(<Annotator bookKey='book-1' contentInsets={{ top: 0, right: 0, bottom: 0, left: 0 }} />);
+  await selectText('Take into account');
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Google Search' })));
+
+  const url = 'https://www.google.com/search?q=Take+into+account';
+  expect(h.invoke).toHaveBeenCalledWith('plugin:native-bridge|open_external_url', {
+    payload: { url, googleSearchQuery: 'Take into account' },
+  });
+  if (success) expect(h.openExternalUrl).not.toHaveBeenCalled();
+  else await waitFor(() => expect(h.openExternalUrl).toHaveBeenCalledWith(url));
+});
+
+describe('Android WordFlow selection lookup', () => {
+  test('opens WordFlow for the full English phrase with the book and original sentence', async () => {
+    h.appService = { isAndroidApp: true };
+    h.viewSettings.annotationToolbarItems = ['copy', 'wordflow'];
+    render(<Annotator bookKey='book-1' contentInsets={{ top: 0, right: 0, bottom: 0, left: 0 }} />);
+    await selectText('Take  into account');
+
+    const buttons = screen.getByTestId('annotation-toolbar').querySelectorAll('button');
+    expect(Array.from(buttons, (button) => button.textContent)).toEqual([
+      'Copy',
+      'Look Up in WordFlow',
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: 'Look Up in WordFlow' }));
+
+    expect(useWordFlowStore.getState().activeLookup).toEqual({
+      term: 'take into account',
+      displayForm: 'Take  into account',
+      sentence: 'Take into account',
+      bookKey: 'book-1',
+      bookTitle: 'Test Book',
+      trigger: 'click',
+    });
+    expect(h.deselect).toHaveBeenCalled();
+    expect(screen.queryByTestId('annotation-toolbar')).toBeNull();
+    expect(screen.queryByTestId('dictionary-surface')).toBeNull();
+  });
+
+  test('respects a toolbar configuration that omits WordFlow', async () => {
+    h.appService = { isAndroidApp: true };
+    render(<Annotator bookKey='book-1' contentInsets={{ top: 0, right: 0, bottom: 0, left: 0 }} />);
+    await selectText('account');
+    expect(screen.queryByRole('button', { name: 'Look Up in WordFlow' })).toBeNull();
+  });
+
+  test.each([
+    [true, false, 'account'],
+    [false, true, 'account'],
+    [true, true, '中文选词'],
+    [true, true, 'one two three four five six seven eight nine ten'],
+  ])('offers the action only for eligible Android selections (%s, %s, %s)', async (android, enabled, text) => {
+    h.appService = { isAndroidApp: android };
+    h.viewSettings.annotationToolbarItems = ['copy', 'wordflow'];
+    useWordFlowStore.setState({ settings: { ...DEFAULT_WORDFLOW_SETTINGS, enabled } });
+    render(<Annotator bookKey='book-1' contentInsets={{ top: 0, right: 0, bottom: 0, left: 0 }} />);
+    await selectText(text);
+    expect(screen.queryByRole('button', { name: 'Look Up in WordFlow' })).toBeNull();
+  });
+});
 
 // A marked word keeps its sentences with saving off (#7691).
 test.each([

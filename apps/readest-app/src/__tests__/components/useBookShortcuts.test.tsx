@@ -67,13 +67,16 @@ const mockGetConfig = vi.fn(() => ({
 const mockSetConfig = vi.fn();
 
 vi.mock('@/store/readerStore', () => ({
-  useReaderStore: () => ({
-    getView: () => mockView,
-    getViewState: () => currentViewState,
-    getViewSettings: () => currentViewSettings,
-    setViewSettings: vi.fn(),
-    setHoveredBookKey: mockSetHoveredBookKey,
-  }),
+  useReaderStore: Object.assign(
+    () => ({
+      getView: () => mockView,
+      getViewState: () => currentViewState,
+      getViewSettings: () => currentViewSettings,
+      setViewSettings: vi.fn(),
+      setHoveredBookKey: mockSetHoveredBookKey,
+    }),
+    { getState: () => ({ setHoveredBookKey: mockSetHoveredBookKey }) },
+  ),
 }));
 
 vi.mock('@/store/sidebarStore', () => ({
@@ -84,7 +87,14 @@ vi.mock('@/store/sidebarStore', () => ({
       setSideBarVisible: mockSetSideBarVisible,
       setSearchBarVisible: mockSetSearchBarVisible,
     }),
-    { getState: () => sideBarState },
+    {
+      getState: () => ({
+        ...sideBarState,
+        setSideBarBookKey: mockSetSideBarBookKey,
+        setSideBarVisible: mockSetSideBarVisible,
+        setSearchBarVisible: mockSetSearchBarVisible,
+      }),
+    },
   ),
 }));
 

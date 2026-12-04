@@ -44,6 +44,15 @@ export interface ParagraphModeConfig {
   enabled: boolean;
 }
 
+export type HorizontalSwipeAction =
+  | 'default'
+  | 'previous-page'
+  | 'next-page'
+  | 'open-toc'
+  | 'open-ai'
+  | 'toggle-toolbar'
+  | 'toggle-bookmark'
+  | 'none';
 export type ImageViewerGesture = 'tap' | 'longPress';
 
 export const FIXED_LAYOUT_FORMATS: Set<BookFormat> = new Set(['PDF', 'CBZ']);
@@ -293,6 +302,8 @@ export interface BookLayout {
   noContinuousScroll: boolean;
   disableClick: boolean;
   disableSwipe: boolean;
+  swipeLeftAction?: HorizontalSwipeAction;
+  swipeRightAction?: HorizontalSwipeAction;
   disablePullDownToBookmark: boolean;
   fullscreenClickArea: boolean;
   swapClickArea: boolean;

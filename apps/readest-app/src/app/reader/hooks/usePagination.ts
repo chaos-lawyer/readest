@@ -17,8 +17,11 @@ import {
 import { getCachedEinkRefreshSupported, refreshEinkScreen } from '@/utils/bridge';
 import { isTauriAppPlatform } from '@/services/environment';
 import { tauriGetWindowLogicalPosition } from '@/utils/window';
+import { openBookAssistant } from '../utils/openBookAssistant';
+import { openReaderTableOfContents } from '../utils/readerTableOfContents';
 import { getReadingRulerMoveDirection } from '../utils/readingRuler';
 import { isPageOverflowing } from '../utils/pageOverflow';
+import { hasCustomHorizontalSwipes, resolveHorizontalSwipeAction } from '../utils/horizontalSwipe';
 import { isDragPastPanEdge } from '../utils/turnGestureArena';
 import { hasReaderControlsOverlay, subscribeReaderOverlays } from '../utils/readerOverlay';
 import { useTouchInterceptor } from './useTouchInterceptor';
@@ -746,43 +749,104 @@ export const usePagination = (
   // undefined when this interceptor did not see the touch start.
   const swipeStartPanXRef = useRef<number | null | undefined>(undefined);
 
-  // Touch swipe page flip for fixed-layout books — registered as a touch interceptor
+  const customSwipeStartedRef = useRef(false);
+
+  // Touch swipe actions and the page flip for fixed-layout books — registered as a touch interceptor
   // so it participates in the priority-based consumption chain.
   useTouchInterceptor(
     `swipe-flip-${bookKey}`,
     (bk, detail) => {
       if (bk !== bookKey) return false;
+      const view = viewRef.current;
+      const viewSettings = getViewSettings(bookKey);
+      const isAndroid = appService?.isAndroidApp === true;
+      const aiEnabled = useSettingsStore.getState().settings?.aiSettings?.enabled === true;
+      const custom = hasCustomHorizontalSwipes(viewSettings, isAndroid, aiEnabled);
+      const canUseCustomSwipe = () =>
+        view &&
+        !view.renderer.scrollLocked &&
+        !getViewState(bookKey)?.autoScrollEnabled &&
+        !hasReaderControlsOverlay() &&
+        !view.renderer.getContents().some(({ doc }) => doc.getSelection()?.isCollapsed === false);
+
       if (detail.phase === 'start') {
-        swipeStartPanXRef.current = viewRef.current?.renderer.panX ?? null;
+        swipeStartPanXRef.current = view?.renderer.panX ?? null;
+        customSwipeStartedRef.current = Boolean(custom && canUseCustomSwipe());
         return false;
       }
-      if (detail.phase !== 'end') return false;
-      const startPanX = swipeStartPanXRef.current;
-      swipeStartPanXRef.current = undefined;
-      const bookData = getBookData(bookKey);
-      const viewSettings = getViewSettings(bookKey);
-      if (!bookData?.isFixedLayout || viewSettings?.scrolled) return false;
-      if (viewSettings?.disableSwipe) return false;
 
+      const startPanX = swipeStartPanXRef.current;
+      const startedCustomSwipe = customSwipeStartedRef.current;
+      if (detail.phase === 'end' || detail.phase === 'cancel') {
+        swipeStartPanXRef.current = undefined;
+        customSwipeStartedRef.current = false;
+      }
+      if (detail.phase !== 'end' && !(custom && detail.phase === 'move')) return false;
+      if (!view || !viewSettings || viewSettings.scrolled || viewSettings.disableSwipe) {
+        return false;
+      }
+      if (!custom && !getBookData(bookKey)?.isFixedLayout) return false;
       const { deltaX, deltaY, deltaT } = detail;
+      const dx = Math.abs(deltaX);
+      if (dx <= 30 || dx <= Math.abs(deltaY)) return false;
+      if (custom && (!startedCustomSwipe || !canUseCustomSwipe())) {
+        customSwipeStartedRef.current = false;
+        return false;
+      }
       // A zoomed page pans under a drag, unless it is pulled past its edge.
-      const panning = isPanningView(viewRef.current, viewSettings);
+      const panning = isPanningView(view, viewSettings);
       if (panning) {
         if (startPanX === undefined || !isDragPastPanEdge(startPanX, deltaX)) return false;
       }
-      const vx = Math.abs(deltaX / (deltaT || 1));
-      if (Math.abs(deltaX) > Math.abs(deltaY) && Math.abs(deltaX) > 30 && vx > 0.2) {
-        // Like Photos, the page turned to opens at 100% zoom. A swipe at the
-        // book's first or last page turns nowhere and keeps the zoom.
-        const view = viewRef.current;
-        const forward = viewSettings?.rtl ? deltaX > 0 : deltaX < 0;
-        if (panning && view && !(forward ? view.renderer.atEnd : view.renderer.atStart)) {
-          setFixedLayoutZoom(bookKey, view, 100);
-        }
-        viewPagination(viewRef.current, viewSettings, deltaX > 0 ? 'left' : 'right');
-        return true;
+      const action = custom
+        ? resolveHorizontalSwipeAction(
+            deltaX > 0 ? viewSettings.swipeRightAction : viewSettings.swipeLeftAction,
+            deltaX > 0 ? 'right' : 'left',
+            isAndroid,
+            aiEnabled,
+          )
+        : 'default';
+      if (detail.phase === 'move') {
+        // Claim custom swipes before the generic move hides the bars.
+        return action !== 'default' && dx > Math.abs(deltaY) * 1.5;
       }
-      return false;
+      if (action !== 'default') {
+        if (dx <= Math.abs(deltaY) * 1.5) return false;
+        if (action === 'none') return true;
+        if (action === 'open-ai') {
+          openBookAssistant(bookKey);
+          return true;
+        }
+        if (action === 'open-toc') {
+          openReaderTableOfContents(bookKey);
+          return true;
+        }
+        if (action === 'toggle-toolbar') {
+          setHoveredBookKey(useReaderStore.getState().hoveredBookKey === bookKey ? null : bookKey);
+          return true;
+        }
+        if (action === 'toggle-bookmark') {
+          eventDispatcher.dispatch('toggle-bookmark', { bookKey });
+          return true;
+        }
+        if (useReaderStore.getState().hoveredBookKey) setHoveredBookKey(null);
+      } else if (dx / (deltaT || 1) <= 0.2) {
+        return false;
+      }
+
+      // Explicit page actions follow reading order. Default follows the
+      // physical direction, including the existing RTL reversal.
+      const forward =
+        action === 'default'
+          ? viewSettings.rtl
+            ? deltaX > 0
+            : deltaX < 0
+          : action === 'next-page';
+      if (panning && !(forward ? view.renderer.atEnd : view.renderer.atStart)) {
+        setFixedLayoutZoom(bookKey, view, 100);
+      }
+      viewPagination(view, viewSettings, forward ? 'down' : 'up');
+      return true;
     },
     0,
   );

@@ -5,10 +5,10 @@ import { FiLink } from 'react-icons/fi';
 import { FiShare } from 'react-icons/fi';
 import { FiImage } from 'react-icons/fi';
 import { PiHighlighterFill } from 'react-icons/pi';
-import { LuBookA, LuBookOpenText, LuScanSearch, LuSparkles } from 'react-icons/lu';
+import { LuBookA, LuBookMarked, LuBookOpenText, LuScanSearch, LuSparkles } from 'react-icons/lu';
 import { BsPencilSquare } from 'react-icons/bs';
 import { BsTranslate } from 'react-icons/bs';
-import { FaHeadphones } from 'react-icons/fa6';
+import { FaGoogle, FaHeadphones } from 'react-icons/fa6';
 import { IoIosBuild } from 'react-icons/io';
 import { AnnotationToolType } from '@/types/annotator';
 import { stubTranslation as _ } from '@/utils/misc';
@@ -38,6 +38,12 @@ function createAnnotationToolButtons<T extends AnnotationToolType>(
 }
 
 export const annotationToolButtons = createAnnotationToolButtons([
+  {
+    type: 'wordflow',
+    label: _('Look Up in WordFlow'),
+    tooltip: _('Look Up in WordFlow'),
+    Icon: LuBookMarked,
+  },
   {
     type: 'copy',
     label: _('Copy'),
@@ -70,6 +76,12 @@ export const annotationToolButtons = createAnnotationToolButtons([
     tooltip: _('Search text after selection'),
     Icon: FiSearch,
     quickAction: true,
+  },
+  {
+    type: 'googlesearch',
+    label: _('Google Search'),
+    tooltip: _('Google Search'),
+    Icon: FaGoogle,
   },
   {
     type: 'dictionary',

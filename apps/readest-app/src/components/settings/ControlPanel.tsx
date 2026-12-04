@@ -10,10 +10,14 @@ import { useEinkMode } from '@/hooks/useEinkMode';
 import { getStyles } from '@/utils/style';
 import { getMaxInlineSize } from '@/utils/config';
 import { saveSysSettings, saveViewSettings } from '@/helpers/settings';
-import { ImageViewerGesture, PageTurnStyle } from '@/types/book';
+import { HorizontalSwipeAction, ImageViewerGesture, PageTurnStyle } from '@/types/book';
 import { SettingsPanelPanelProp } from './SettingsDialog';
 import { annotationToolQuickActions } from '@/app/reader/components/annotator/AnnotationTools';
 import { applyPageTurnAttributes } from '@/app/reader/hooks/useCapturedTurn';
+import {
+  HORIZONTAL_SWIPE_ACTIONS,
+  resolveHorizontalSwipeAction,
+} from '@/app/reader/utils/horizontalSwipe';
 import { resolveImageViewerGesture } from '@/app/reader/utils/iframeEventHandlers';
 import { isTauriAppPlatform } from '@/services/environment';
 import { DEFAULT_SYSTEM_SETTINGS } from '@/services/constants';
@@ -42,6 +46,14 @@ const ControlPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRes
   const { applyEinkMode } = useEinkMode();
   const bookData = getBookData(bookKey);
   const viewSettings = getViewSettings(bookKey) || settings.globalViewSettings;
+  const isAndroid = appService?.isAndroidApp === true;
+  const showSwipeActions =
+    isAndroid ||
+    appService?.isMobileApp ||
+    appService?.isMobile ||
+    (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0);
+  const resolveSwipePreference = (value: string | undefined, direction: 'left' | 'right') =>
+    resolveHorizontalSwipeAction(value, direction, isAndroid, true);
 
   const [isScrolledMode, setScrolledMode] = useState(viewSettings.scrolled);
   const [noContinuousScroll, setNoContinuousScroll] = useState(viewSettings.noContinuousScroll);
@@ -55,6 +67,12 @@ const ControlPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRes
   );
   const [isDisableClick, setIsDisableClick] = useState(viewSettings.disableClick);
   const [isDisableSwipe, setIsDisableSwipe] = useState(viewSettings.disableSwipe);
+  const [swipeLeftAction, setSwipeLeftAction] = useState(() =>
+    resolveSwipePreference(viewSettings.swipeLeftAction, 'left'),
+  );
+  const [swipeRightAction, setSwipeRightAction] = useState(() =>
+    resolveSwipePreference(viewSettings.swipeRightAction, 'right'),
+  );
   const [disablePullDownToBookmark, setDisablePullDownToBookmark] = useState(
     viewSettings.disablePullDownToBookmark ?? false,
   );
@@ -191,6 +209,8 @@ const ControlPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRes
       stablePageNumbers: setStablePageNumbers,
       disableClick: setIsDisableClick,
       disableSwipe: setIsDisableSwipe,
+      swipeLeftAction: setSwipeLeftAction,
+      swipeRightAction: setSwipeRightAction,
       disablePullDownToBookmark: setDisablePullDownToBookmark,
       swapClickArea: setSwapClickArea,
       animated: setAnimated,
@@ -309,6 +329,24 @@ const ControlPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRes
     applyTurnAttributes();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isDisableSwipe]);
+
+  useEffect(() => {
+    if (!showSwipeActions) return;
+    if (swipeLeftAction === resolveSwipePreference(viewSettings.swipeLeftAction, 'left')) {
+      return;
+    }
+    void saveViewSettings(envConfig, bookKey, 'swipeLeftAction', swipeLeftAction, false, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [swipeLeftAction]);
+
+  useEffect(() => {
+    if (!showSwipeActions) return;
+    if (swipeRightAction === resolveSwipePreference(viewSettings.swipeRightAction, 'right')) {
+      return;
+    }
+    void saveViewSettings(envConfig, bookKey, 'swipeRightAction', swipeRightAction, false, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [swipeRightAction]);
 
   useEffect(() => {
     saveViewSettings(
@@ -523,6 +561,22 @@ const ControlPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRes
     ];
   };
 
+  const swipeActionLabels: Record<HorizontalSwipeAction, string> = {
+    default: _('Swipe to Paginate'),
+    'previous-page': _('Previous Page'),
+    'next-page': _('Next Page'),
+    'open-toc': _('Open Table of Contents'),
+    'open-ai': _('Open AI Assistant'),
+    'toggle-toolbar': _('Toggle Toolbar'),
+    'toggle-bookmark': _('Toggle Bookmark'),
+    none: _('None'),
+  };
+  const swipeActions = isAndroid ? HORIZONTAL_SWIPE_ACTIONS : (['default', 'open-ai'] as const);
+  const swipeActionOptions = swipeActions.map((value) => ({
+    value,
+    label: swipeActionLabels[value],
+  }));
+
   // Set for this book only: comics and novels want different gestures (#7145).
   const handleSelectImageViewerGesture = (event: React.ChangeEvent<HTMLSelectElement>) => {
     const gesture = event.target.value as ImageViewerGesture;
@@ -597,6 +651,35 @@ const ControlPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRes
           onChange={() => setIsDisableSwipe(!isDisableSwipe)}
           data-setting-id='settings.control.swipeToPaginate'
         />
+        {showSwipeActions && (
+          <>
+            <SettingsRow label={_('Swipe Left')} data-setting-id='settings.control.swipeLeftAction'>
+              <SettingsSelect
+                ariaLabel={_('Swipe Left')}
+                value={swipeLeftAction}
+                options={swipeActionOptions}
+                disabled={isDisableSwipe || isScrolledMode}
+                onChange={(event) =>
+                  setSwipeLeftAction(resolveSwipePreference(event.target.value, 'left'))
+                }
+              />
+            </SettingsRow>
+            <SettingsRow
+              label={_('Swipe Right')}
+              data-setting-id='settings.control.swipeRightAction'
+            >
+              <SettingsSelect
+                ariaLabel={_('Swipe Right')}
+                value={swipeRightAction}
+                options={swipeActionOptions}
+                disabled={isDisableSwipe || isScrolledMode}
+                onChange={(event) =>
+                  setSwipeRightAction(resolveSwipePreference(event.target.value, 'right'))
+                }
+              />
+            </SettingsRow>
+          </>
+        )}
         <SettingsSwitchRow
           label={appService?.isMobileApp ? _('Tap Both Sides') : _('Click Both Sides')}
           checked={fullscreenClickArea}

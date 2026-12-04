@@ -14,6 +14,7 @@ import {
 } from '@/utils/bridge';
 import { getInitializedAppService, isTauriAppPlatform } from '@/services/environment';
 import { detectViewTransitionGroup } from '@/utils/viewTransition';
+import { hasCustomHorizontalSwipes } from '../utils/horizontalSwipe';
 import { TURN_GESTURE_LEFT_INSET_ATTRIBUTE } from '../utils/brightnessGesture';
 import { isLayeredTurnTouchActive, setLayeredTurnTouchClaimed } from '../utils/iframeEventHandlers';
 import { CapturedPageTurn, CapturedTurnStyle, type CapturedTurnHost } from '../utils/capturedTurn';
@@ -101,6 +102,13 @@ export const getCapturedTurnStyle = (
   return null;
 };
 
+const usesReaderSwipeActions = (settings: ViewSettings | null) =>
+  hasCustomHorizontalSwipes(
+    settings,
+    getInitializedAppService()?.isAndroidApp === true,
+    useSettingsStore.getState().settings?.aiSettings?.enabled === true,
+  );
+
 /**
  * Single source of truth for the page-turn renderer attributes. When a
  * captured turn is active the paginator must stay out of the way: no
@@ -133,12 +141,15 @@ export const applyPageTurnAttributes = (
   }
   // A page wipe's swipes don't turn pages: its page copy takes most of them.
   const wiping = !animated && !viewSettings.scrolled;
-  if (viewSettings.disableSwipe || captured || wiping) {
+  // Custom directions run on release in the app's swipe interceptor. Keep
+  // both native touch turn paths out while leaving programmatic turns enabled.
+  const customSwipes = usesReaderSwipeActions(viewSettings);
+  if (viewSettings.disableSwipe || captured || wiping || customSwipes) {
     view.renderer.setAttribute('no-swipe', '');
   } else {
     view.renderer.removeAttribute('no-swipe');
   }
-  if (captured && !viewSettings.disableSwipe) {
+  if (captured && !viewSettings.disableSwipe && !customSwipes) {
     view.renderer.setAttribute(NATIVE_CAPTURED_TURN_ATTRIBUTE, captured);
   } else {
     view.renderer.removeAttribute(NATIVE_CAPTURED_TURN_ATTRIBUTE);
@@ -795,7 +806,17 @@ export const useCapturedTurn = (bookKey: string, viewRef: React.RefObject<Foliat
         : null;
     if (gridCell) resizeObserver?.observe(gridCell);
 
+    let customSwipes = usesReaderSwipeActions(getViewSettings(bookKey));
+    const syncSwipeAttributes = () => {
+      const settings = getViewSettings(bookKey);
+      const nextCustomSwipes = usesReaderSwipeActions(settings);
+      if (settings && customSwipes !== nextCustomSwipes) {
+        customSwipes = nextCustomSwipes;
+        applyPageTurnAttributes(view, settings, isFixedLayout());
+      }
+    };
     const unsubscribeReader = useReaderStore.subscribe((state, previous) => {
+      syncSwipeAttributes();
       const currentViewState = state.viewStates[bookKey];
       const previousViewState = previous.viewStates[bookKey];
       const toolbarChanged =
@@ -873,6 +894,7 @@ export const useCapturedTurn = (bookKey: string, viewRef: React.RefObject<Foliat
       }
     };
     const unsubscribeSettings = useSettingsStore.subscribe((state, previous) => {
+      syncSwipeAttributes();
       if (state.isSettingsDialogOpen === previous.isSettingsDialogOpen) return;
       // The store fires before React commits Settings, giving its open path an
       // immediate invalidation. On close the still-mounted <dialog> keeps the
@@ -1178,7 +1200,8 @@ export const useCapturedTurn = (bookKey: string, viewRef: React.RefObject<Foliat
           !currentView.renderer.scrollLocked &&
           !intent.earlyClaimBlocked &&
           viewSettings &&
-          !viewSettings.disableSwipe
+          !viewSettings.disableSwipe &&
+          !usesReaderSwipeActions(viewSettings)
         ) {
           const style = getCapturedTurnStyle(viewSettings, isFixedLayout());
           if (style) {
@@ -1220,7 +1243,7 @@ export const useCapturedTurn = (bookKey: string, viewRef: React.RefObject<Foliat
             if (shouldInvalidate) controller.invalidatePreparedCapture();
             return false;
           }
-          if (!viewSettings || viewSettings.disableSwipe) {
+          if (!viewSettings || viewSettings.disableSwipe || usesReaderSwipeActions(viewSettings)) {
             gestureIntentRef.current = null;
             controller.releasePreparedCapture();
             return false;

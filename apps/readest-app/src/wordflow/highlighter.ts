@@ -1,4 +1,4 @@
-import { extractSentenceFromNode, isEnglishPhrase, normalizeTerm } from './normalization';
+import { extractSentenceFromNode, getWordFlowSelectionTerm, normalizeTerm } from './normalization';
 import {
   getPhraseOccurrence,
   hasPendingChapterHighlights,
@@ -6,10 +6,11 @@ import {
   WORD_CLASS,
   type ChapterRangeHooks,
 } from './chapterHighlights';
-import { useWordFlowStore } from './store';
-import { DEFAULT_WORDFLOW_COLORS, type LookupAnchorRect } from './types';
+import { resolveTermStatus, useWordFlowStore } from './store';
+import { DEFAULT_WORDFLOW_COLORS, WF_STATUS, type LookupAnchorRect } from './types';
 
 const STYLE_ATTR = 'data-wordflow-style';
+const IGNORED_STATUS = String(WF_STATUS.IGNORED);
 interface AttachedDocMeta {
   bookKey: string;
   bookTitle: string;
@@ -60,8 +61,26 @@ function ensureStoreSubscription(): void {
       state.phraseIndex !== previous.phraseIndex
     ) {
       refreshAllAttachedDocuments();
+      const { activeLookup, isLookupPinned, statusMap, lemmaStatusMap, settings } = state;
+      if (
+        activeLookup?.trigger === 'hover' &&
+        !activeLookup.term.includes(' ') &&
+        !isLookupPinned &&
+        resolveTermStatus(
+          activeLookup.term,
+          statusMap,
+          lemmaStatusMap,
+          settings.lemmaMatchingEnabled !== false,
+        ) === WF_STATUS.IGNORED
+      ) {
+        state.closeLookup();
+      }
     }
   });
+}
+
+function isIgnoredWord(element: HTMLElement): boolean {
+  return !element.dataset['wfPhrase'] && element.dataset['wfStatus'] === IGNORED_STATUS;
 }
 
 function ensureStyleInjected(doc: Document): void {
@@ -209,7 +228,7 @@ export function attachWordFlowToDocument(
 
     const target = event.target as HTMLElement | null;
     const wordEl = target?.closest?.(`.${WORD_CLASS}`) as HTMLElement | null;
-    if (!wordEl || wordEl === hoveredWordEl) return;
+    if (!wordEl || wordEl === hoveredWordEl || isIgnoredWord(wordEl)) return;
     const occurrence = getPhraseOccurrence(wordEl);
     if (occurrence && hoveredWordEl && occurrence === getPhraseOccurrence(hoveredWordEl)) return;
 
@@ -223,7 +242,7 @@ export function attachWordFlowToDocument(
     const delay = Math.max(80, Math.min(1200, Number(wfState.settings.hoverDelayMs) || 260));
     hoverOpenTimer = setTimeout(() => {
       hoverOpenTimer = null;
-      if (hoveredWordEl !== wordEl || !wordEl.isConnected) return;
+      if (hoveredWordEl !== wordEl || !wordEl.isConnected || isIgnoredWord(wordEl)) return;
       if (doc.getSelection()?.isCollapsed === false) return;
       const latestState = useWordFlowStore.getState();
       if (!latestState.settings.enabled || !latestState.settings.hoverLookupEnabled) return;
@@ -308,11 +327,8 @@ export function attachWordFlowToDocument(
 
     const selection = doc.getSelection?.();
     const selectedText = selection?.toString().trim() || '';
-    if (!selectedText) return;
-    const normalized = normalizeTerm(selectedText);
-    if (!isEnglishPhrase(normalized) && !/^[a-z]+(?:'[a-z]+)?(?:-[a-z]+)*$/i.test(normalized)) {
-      return;
-    }
+    const term = getWordFlowSelectionTerm(selectedText);
+    if (!term) return;
 
     event.preventDefault();
     event.stopPropagation();
@@ -321,7 +337,7 @@ export function attachWordFlowToDocument(
     const sentence = extractSentenceFromNode(anchorNode, selectedText);
 
     wfState.openLookup({
-      term: normalized,
+      term,
       displayForm: selectedText,
       sentence,
       bookTitle: meta?.bookTitle || options.bookTitle,
