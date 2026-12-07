@@ -297,7 +297,12 @@ describe('Android horizontal swipe actions', () => {
 
   test.each([
     ['desktop', { isAndroidApp: false }, {}, false],
-    ['continuous scroll', {}, { scrolled: true }, false],
+    [
+      'horizontal continuous scroll',
+      {},
+      { scrolled: true, scrolledDirection: 'horizontal' },
+      false,
+    ],
     ['swipes disabled', {}, { disableSwipe: true }, false],
     ['selection', {}, {}, true],
   ] as const)('does not run custom actions during %s', (_label, platform, settings, hasSelection) => {
@@ -306,6 +311,23 @@ describe('Android horizontal swipe actions', () => {
     const { view, swipe } = setup(null, { hasSelection });
     expect(swipe(-160)).toBe(false);
     expect(view.prev).not.toHaveBeenCalled();
+  });
+
+  test('supports deliberate horizontal swipe actions in vertical scrolled mode while rejecting diagonal drags', () => {
+    Object.assign(h.viewSettings, { scrolled: true, scrolledDirection: 'vertical' });
+    const { swipe } = setup(null);
+    // Clean horizontal swipe right triggers toggle-toolbar
+    expect(swipe(160, true, 10)).toBe(true);
+    expect(h.setHoveredBookKey).toHaveBeenCalledWith('book-1');
+    h.setHoveredBookKey.mockClear();
+
+    // Diagonal swipe (100px X, 55px Y) is rejected to avoid conflicting with vertical scroll
+    expect(swipe(100, true, 55)).toBe(false);
+    expect(h.setHoveredBookKey).not.toHaveBeenCalled();
+
+    // Short horizontal jitter (45px X) is rejected in scrolled mode
+    expect(swipe(45, true, 0)).toBe(false);
+    expect(h.setHoveredBookKey).not.toHaveBeenCalled();
   });
 
   test('leaves a vertical drag or a release without a touch start alone', () => {

@@ -20,6 +20,7 @@ describe('annotationToolbar helpers', () => {
 
   test('default toolbar includes the standard tools in canonical order', () => {
     expect(DEFAULT_ANNOTATION_TOOLBAR_ITEMS).toEqual([
+      'ai',
       'wordflow',
       'copy',
       'highlight',
@@ -34,6 +35,18 @@ describe('annotationToolbar helpers', () => {
     expect(DEFAULT_ANNOTATION_TOOLBAR_ITEMS).not.toContain('share');
   });
 
+  test('ai button is offered when canAskAI is true and can be removed to the available tray', () => {
+    expect(getToolbarToolTypes(undefined, true, false, false, false)).not.toContain('ai');
+    expect(getToolbarToolTypes(undefined, true, false, false, true)).toContain('ai');
+    expect(getAvailableToolTypes(['copy', 'highlight'], true, false, false, true)).toContain('ai');
+    expect(getAvailableToolTypes(['copy', 'highlight'], true, false, false, false)).not.toContain(
+      'ai',
+    );
+    expect(getToolbarToolTypes(['copy', 'highlight'], true, false, false, true)).not.toContain(
+      'ai',
+    );
+  });
+
   test('copylink is opt-in: off the default toolbar, offered in the available tray', () => {
     expect(ALL_ANNOTATION_TOOL_TYPES).toContain('copylink');
     expect(DEFAULT_ANNOTATION_TOOLBAR_ITEMS).not.toContain('copylink');
@@ -45,7 +58,7 @@ describe('annotationToolbar helpers', () => {
   });
 
   test('getToolbarToolTypes preserves order and falls back to default when undefined', () => {
-    expect(getToolbarToolTypes(undefined, true, false, true)).toEqual(
+    expect(getToolbarToolTypes(undefined, true, false, true, true)).toEqual(
       DEFAULT_ANNOTATION_TOOLBAR_ITEMS,
     );
     expect(getToolbarToolTypes(['search', 'copy'], true)).toEqual(['search', 'copy']);

@@ -12,6 +12,7 @@ export const supportsProofread = (format: BookFormat | undefined): boolean =>
 // Canonical order of every annotation tool. Kept in sync with
 // `annotationToolButtons` in AnnotationTools.tsx (asserted by a unit test).
 export const ALL_ANNOTATION_TOOL_TYPES: AnnotationToolType[] = [
+  'ai',
   'wordflow',
   'copy',
   'copylink',
@@ -30,7 +31,7 @@ export const ALL_ANNOTATION_TOOL_TYPES: AnnotationToolType[] = [
   'quotecard',
 ];
 
-// Default toolbar: WordFlow on eligible Android selections, followed by the standard tools.
+// Default toolbar: AI (when enabled), WordFlow on eligible Android selections, followed by the standard tools.
 // 'share' starts hidden in the Available tray per the #4014 design, and
 // 'copylink' is opt-in the same way (#5452) — a niche action most readers
 // never need, reachable by adding it in Customize Toolbar. So is
@@ -39,6 +40,7 @@ export const ALL_ANNOTATION_TOOL_TYPES: AnnotationToolType[] = [
 // while Dictionary keeps the in-app dictionaries (#6728), and 'vocabulary', which
 // saves the word to the vocabulary list without opening the dictionary.
 export const DEFAULT_ANNOTATION_TOOLBAR_ITEMS: AnnotationToolType[] = [
+  'ai',
   'wordflow',
   'copy',
   'highlight',
@@ -71,10 +73,12 @@ const isOffered = (
   canShare: boolean,
   canLookUpSystem: boolean,
   canLookUpWordFlow: boolean,
+  canAskAI: boolean,
 ) =>
   (canShare || type !== 'share') &&
   (canLookUpSystem || type !== 'systemdictionary') &&
-  (canLookUpWordFlow || type !== 'wordflow');
+  (canLookUpWordFlow || type !== 'wordflow') &&
+  (canAskAI || type !== 'ai');
 
 // Visible tools to render in the live selection toolbar, in order.
 export const getToolbarToolTypes = (
@@ -82,8 +86,11 @@ export const getToolbarToolTypes = (
   canShare: boolean,
   canLookUpSystem = false,
   canLookUpWordFlow = false,
+  canAskAI = false,
 ): AnnotationToolType[] =>
-  sanitize(items).filter((type) => isOffered(type, canShare, canLookUpSystem, canLookUpWordFlow));
+  sanitize(items).filter((type) =>
+    isOffered(type, canShare, canLookUpSystem, canLookUpWordFlow, canAskAI),
+  );
 
 // One-tap highlighting (#5983): whenever the highlight tool is on the toolbar,
 // the style/color strip shows as soon as text is selected, so picking a color
@@ -105,10 +112,12 @@ export const getAvailableToolTypes = (
   canShare: boolean,
   canLookUpSystem = false,
   canLookUpWordFlow = false,
+  canAskAI = false,
 ): AnnotationToolType[] => {
   const visible = new Set(sanitize(items));
   return ALL_ANNOTATION_TOOL_TYPES.filter(
-    (type) => !visible.has(type) && isOffered(type, canShare, canLookUpSystem, canLookUpWordFlow),
+    (type) =>
+      !visible.has(type) && isOffered(type, canShare, canLookUpSystem, canLookUpWordFlow, canAskAI),
   );
 };
 

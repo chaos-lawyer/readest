@@ -4,7 +4,7 @@ import { FiCopy } from 'react-icons/fi';
 import { FiLink } from 'react-icons/fi';
 import { FiShare } from 'react-icons/fi';
 import { FiImage } from 'react-icons/fi';
-import { PiHighlighterFill } from 'react-icons/pi';
+import { PiHighlighterFill, PiRobot } from 'react-icons/pi';
 import { LuBookA, LuBookMarked, LuBookOpenText, LuScanSearch, LuSparkles } from 'react-icons/lu';
 import { BsPencilSquare } from 'react-icons/bs';
 import { BsTranslate } from 'react-icons/bs';
@@ -38,6 +38,12 @@ function createAnnotationToolButtons<T extends AnnotationToolType>(
 }
 
 export const annotationToolButtons = createAnnotationToolButtons([
+  {
+    type: 'ai',
+    label: _('Ask AI'),
+    tooltip: _('Ask AI about selection'),
+    Icon: PiRobot,
+  },
   {
     type: 'wordflow',
     label: _('Look Up in WordFlow'),

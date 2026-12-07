@@ -1,4 +1,5 @@
 export type AnnotationToolType =
+  | 'ai'
   | 'wordflow'
   | 'copy'
   | 'copylink'

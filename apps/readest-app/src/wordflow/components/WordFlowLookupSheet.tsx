@@ -2,6 +2,7 @@
 
 import { Check, Loader2, Pencil, Pin, Volume2, X } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
+import { eventDispatcher } from '@/utils/event';
 import { lookupDictionary, normalizeDefinitionItems } from '../dictionary';
 import { cancelHoverLookupClose, scheduleHoverLookupClose } from '../highlighter';
 import { findMatchingEntry, getContextsForEntry } from '../storage';
@@ -189,6 +190,24 @@ export const WordFlowLookupSheet: React.FC = () => {
     },
     [activeLookup, customDef, dictResult, saveWord, saving, sentence],
   );
+
+  // Android Back button: close lookup sheet (or exit edit mode first) instead of exiting the book
+  useEffect(() => {
+    if (!activeLookup) return;
+    const handleNativeKeyDown = (event: CustomEvent) => {
+      if (event.detail?.keyName !== 'Back') return false;
+      if (editing) {
+        setEditing(false);
+      } else {
+        closeLookup();
+      }
+      return true;
+    };
+    eventDispatcher.onSync('native-key-down', handleNativeKeyDown);
+    return () => {
+      eventDispatcher.offSync('native-key-down', handleNativeKeyDown);
+    };
+  }, [activeLookup, editing, closeLookup]);
 
   // Desktop keyboard shortcuts: 1-4 for status, Escape to close
   useEffect(() => {

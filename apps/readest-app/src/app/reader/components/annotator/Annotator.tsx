@@ -36,7 +36,6 @@ import {
 } from '@/services/dictionaries/systemDictionary';
 import { buildSelectionContext } from '@/services/dictionaries/contextDictionary';
 import { openBookAssistant } from '../../utils/openBookAssistant';
-import { PiRobot } from 'react-icons/pi';
 import { getContextTranslator } from '@/services/dictionaries/providers/contextProvider';
 import type { DictionarySelectionContext } from '@/services/dictionaries/types';
 import { setXRayLookup, useXRayStore } from '@/services/xray/xrayService';
@@ -411,14 +410,15 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
   const wordFlowEnabled = useWordFlowStore((state) => state.settings.enabled);
   const wordFlowTerm =
     appService?.isAndroidApp && wordFlowEnabled ? getWordFlowSelectionTerm(selection?.text) : '';
+  const canAskAI = !!settings.aiSettings?.enabled && !!selection?.text.trim();
   const toolbarToolTypes = getToolbarToolTypes(
     viewSettings.annotationToolbarItems,
     canShare,
     isSystemDictionarySupported(),
     !!wordFlowTerm,
+    canAskAI,
   );
-  const canAskAI = !!settings.aiSettings?.enabled && !!selection?.text.trim();
-  const toolbarToolCount = toolbarToolTypes.length + Number(canAskAI);
+  const toolbarToolCount = toolbarToolTypes.length;
   const highlightOptionsGap = toolbarToolCount <= 4 ? 4 : 8;
   // Three 30px styles, a four- or five-color pill (100px or 122px), and three gaps;
   // the global toggle adds a 30px button and a gap. Keep in sync with HighlightOptions.
@@ -2901,6 +2901,21 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
     if (!def) return null;
     const { label, Icon } = def;
     switch (type) {
+      case 'ai':
+        if (!canAskAI || !selection) return null;
+        return {
+          tooltipText: _('Ask AI about selection'),
+          Icon,
+          onClick: () => {
+            const context = buildSelectionContext(selection.range, 500);
+            openBookAssistant(bookKey, {
+              ...context,
+              cfi: selection.cfi,
+              text: selection.text.trim().slice(0, 1600),
+            });
+            handleDismissPopupAndSelection();
+          },
+        };
       case 'wordflow':
         return {
           tooltipText: _(label),
@@ -2995,21 +3010,6 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
   const toolButtons = toolbarToolTypes
     .map(buildToolButton)
     .filter((button): button is NonNullable<typeof button> => button !== null);
-  if (canAskAI && selection) {
-    toolButtons.unshift({
-      tooltipText: _('Ask AI about selection'),
-      Icon: PiRobot,
-      onClick: () => {
-        const context = buildSelectionContext(selection.range, 500);
-        openBookAssistant(bookKey, {
-          ...context,
-          cfi: selection.cfi,
-          text: selection.text.trim().slice(0, 1600),
-        });
-        handleDismissPopupAndSelection();
-      },
-    });
-  }
 
   // The lookup popups never deselect (handleDictionary / handleTranslation /
   // handleProofread only flip popup flags), so a genuine selection is still

@@ -159,6 +159,7 @@ const AnnotationToolbarCustomizer: React.FC<AnnotationToolbarCustomizerProps> = 
   const canShare = canShareText(appService);
   const canLookUpSystem = isSystemDictionarySupported();
   const canLookUpWordFlow = !!appService?.isAndroidApp;
+  const canAskAI = !!settings.aiSettings?.enabled;
 
   // Preserve saved tools that are unavailable on this device when editing a shared toolbar.
   const shownHere = getToolbarToolTypes(
@@ -166,9 +167,11 @@ const AnnotationToolbarCustomizer: React.FC<AnnotationToolbarCustomizerProps> = 
     canShare,
     canLookUpSystem,
     canLookUpWordFlow,
+    canAskAI,
   );
   const hiddenSaved = getToolbarToolTypes(
     viewSettings.annotationToolbarItems,
+    true,
     true,
     true,
     true,
@@ -181,6 +184,7 @@ const AnnotationToolbarCustomizer: React.FC<AnnotationToolbarCustomizerProps> = 
       canShare,
       canLookUpSystem,
       canLookUpWordFlow,
+      canAskAI,
     ),
   }));
   // dnd-kit invokes onDragEnd with the handler captured at drag start, so the
@@ -233,7 +237,13 @@ const AnnotationToolbarCustomizer: React.FC<AnnotationToolbarCustomizerProps> = 
   const commit = (toolbar: AnnotationToolType[]) => {
     setItems({
       toolbar,
-      available: getAvailableToolTypes(toolbar, canShare, canLookUpSystem, canLookUpWordFlow),
+      available: getAvailableToolTypes(
+        toolbar,
+        canShare,
+        canLookUpSystem,
+        canLookUpWordFlow,
+        canAskAI,
+      ),
     });
     persist(toolbar);
   };
@@ -254,7 +264,13 @@ const AnnotationToolbarCustomizer: React.FC<AnnotationToolbarCustomizerProps> = 
   // user's prior arrangement); "Clear all" empties it.
   const addAll = () =>
     commit(
-      getToolbarToolTypes(ALL_ANNOTATION_TOOL_TYPES, canShare, canLookUpSystem, canLookUpWordFlow),
+      getToolbarToolTypes(
+        ALL_ANNOTATION_TOOL_TYPES,
+        canShare,
+        canLookUpSystem,
+        canLookUpWordFlow,
+        canAskAI,
+      ),
     );
   const clearAll = () => commit([]);
 

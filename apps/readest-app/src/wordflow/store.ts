@@ -11,10 +11,16 @@ import {
   loadWordFlowSettings,
   saveWordEntry,
   saveWordFlowSettings,
+  updateContextTranslation,
   type ImportSummary,
   type SaveWordInput,
 } from './storage';
-import { extractSyncServerConfig, fetchServerColors, syncWithServer } from './syncServer';
+import {
+  extractSyncServerConfig,
+  fetchServerColors,
+  syncWithServer,
+  translateSentenceViaServer,
+} from './syncServer';
 import {
   WF_STATUS,
   type ActiveLookupRequest,
@@ -268,12 +274,43 @@ export const useWordFlowStore = create<WordFlowState>((set, get) => ({
   setSettingsOpen: (open) => set({ isSettingsOpen: open }),
 
   saveWord: async (input) => {
-    const { entry: saved } = await saveWordEntry({
+    const {
+      entry: saved,
+      savedContext,
+      contextNeedsTranslation,
+    } = await saveWordEntry({
       ...input,
       lemmaMatchingEnabled:
         input.lemmaMatchingEnabled ?? get().settings.lemmaMatchingEnabled !== false,
     });
     await get().refreshEntries();
+
+    const currentSettings = get().settings;
+    if (
+      contextNeedsTranslation &&
+      savedContext &&
+      savedContext.sentence.trim() &&
+      canAutoSync(currentSettings)
+    ) {
+      const ctxId = savedContext.stableId;
+      const ctxSentence = savedContext.sentence;
+      const focusTerm = saved.displayForm || saved.normalizedTerm;
+      void translateSentenceViaServer(extractSyncServerConfig(currentSettings), {
+        text: ctxSentence,
+        focusTerm,
+        contextStableId: ctxId,
+      })
+        .then(async (translated) => {
+          if (!translated) return;
+          const updatedCtx = await updateContextTranslation(ctxId, ctxSentence, translated);
+          if (updatedCtx) {
+            set((state) => ({ entriesVersion: state.entriesVersion + 1 }));
+            get().triggerAutoSync();
+          }
+        })
+        .catch(() => {});
+    }
+
     get().triggerAutoSync();
     return saved;
   },

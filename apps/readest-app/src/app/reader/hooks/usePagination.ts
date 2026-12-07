@@ -21,7 +21,15 @@ import { openBookAssistant } from '../utils/openBookAssistant';
 import { openReaderTableOfContents } from '../utils/readerTableOfContents';
 import { getReadingRulerMoveDirection } from '../utils/readingRuler';
 import { isPageOverflowing } from '../utils/pageOverflow';
-import { hasCustomHorizontalSwipes, resolveHorizontalSwipeAction } from '../utils/horizontalSwipe';
+import {
+  createScrolledSwipeTracker,
+  hasCustomHorizontalSwipes,
+  isHorizontalScrollMode,
+  qualifiesAsScrolledHorizontalSwipe,
+  resolveHorizontalSwipeAction,
+  updateScrolledSwipeTracker,
+  type ScrolledSwipeTracker,
+} from '../utils/horizontalSwipe';
 import { isDragPastPanEdge } from '../utils/turnGestureArena';
 import { hasReaderControlsOverlay, subscribeReaderOverlays } from '../utils/readerOverlay';
 import { useTouchInterceptor } from './useTouchInterceptor';
@@ -750,6 +758,7 @@ export const usePagination = (
   const swipeStartPanXRef = useRef<number | null | undefined>(undefined);
 
   const customSwipeStartedRef = useRef(false);
+  const scrolledSwipeTrackerRef = useRef<ScrolledSwipeTracker | null>(null);
 
   // Touch swipe actions and the page flip for fixed-layout books — registered as a touch interceptor
   // so it participates in the priority-based consumption chain.
@@ -769,30 +778,68 @@ export const usePagination = (
         !hasReaderControlsOverlay() &&
         !view.renderer.getContents().some(({ doc }) => doc.getSelection()?.isCollapsed === false);
 
+      const currentScrollPos =
+        typeof view?.renderer.start === 'number' ? view.renderer.start : null;
+
       if (detail.phase === 'start') {
         swipeStartPanXRef.current = view?.renderer.panX ?? null;
         customSwipeStartedRef.current = Boolean(custom && canUseCustomSwipe());
+        scrolledSwipeTrackerRef.current =
+          viewSettings?.scrolled && !isHorizontalScrollMode(viewSettings)
+            ? createScrolledSwipeTracker(currentScrollPos)
+            : null;
         return false;
       }
 
       const startPanX = swipeStartPanXRef.current;
       const startedCustomSwipe = customSwipeStartedRef.current;
+      const scrolledTracker = scrolledSwipeTrackerRef.current;
       if (detail.phase === 'end' || detail.phase === 'cancel') {
         swipeStartPanXRef.current = undefined;
         customSwipeStartedRef.current = false;
+        scrolledSwipeTrackerRef.current = null;
       }
       if (detail.phase !== 'end' && !(custom && detail.phase === 'move')) return false;
-      if (!view || !viewSettings || viewSettings.scrolled || viewSettings.disableSwipe) {
+      if (
+        !view ||
+        !viewSettings ||
+        isHorizontalScrollMode(viewSettings) ||
+        viewSettings.disableSwipe
+      ) {
         return false;
       }
+      const isVerticalScrolled = Boolean(viewSettings.scrolled);
+      if (isVerticalScrolled && !custom) return false;
       if (!custom && !getBookData(bookKey)?.isFixedLayout) return false;
       const { deltaX, deltaY, deltaT } = detail;
       const dx = Math.abs(deltaX);
-      if (dx <= 30 || dx <= Math.abs(deltaY)) return false;
       if (custom && (!startedCustomSwipe || !canUseCustomSwipe())) {
         customSwipeStartedRef.current = false;
         return false;
       }
+
+      if (isVerticalScrolled) {
+        const tracker = scrolledTracker ?? createScrolledSwipeTracker(currentScrollPos);
+        if (detail.phase === 'move') {
+          const axis = updateScrolledSwipeTracker(tracker, deltaX, deltaY, currentScrollPos);
+          if (axis !== 'horizontal') return false;
+          const moveAction = resolveHorizontalSwipeAction(
+            deltaX > 0 ? viewSettings.swipeRightAction : viewSettings.swipeLeftAction,
+            deltaX > 0 ? 'right' : 'left',
+            isAndroid,
+            aiEnabled,
+          );
+          return moveAction !== 'default';
+        }
+        if (
+          !qualifiesAsScrolledHorizontalSwipe(tracker, deltaX, deltaY, deltaT, currentScrollPos)
+        ) {
+          return false;
+        }
+      } else if (dx <= 30 || dx <= Math.abs(deltaY)) {
+        return false;
+      }
+
       // A zoomed page pans under a drag, unless it is pulled past its edge.
       const panning = isPanningView(view, viewSettings);
       if (panning) {
@@ -806,12 +853,13 @@ export const usePagination = (
             aiEnabled,
           )
         : 'default';
+      if (isVerticalScrolled && action === 'default') return false;
       if (detail.phase === 'move') {
         // Claim custom swipes before the generic move hides the bars.
         return action !== 'default' && dx > Math.abs(deltaY) * 1.5;
       }
       if (action !== 'default') {
-        if (dx <= Math.abs(deltaY) * 1.5) return false;
+        if (!isVerticalScrolled && dx <= Math.abs(deltaY) * 1.5) return false;
         if (action === 'none') return true;
         if (action === 'open-ai') {
           openBookAssistant(bookKey);

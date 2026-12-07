@@ -1,8 +1,9 @@
 'use client';
 
 import { Download, Loader2, Palette, RefreshCw, Server, Upload, X } from 'lucide-react';
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from '@/hooks/useTranslation';
+import { eventDispatcher } from '@/utils/event';
 import { useWordFlowStore } from '../store';
 import { extractSyncServerConfig, testSyncServerConnection } from '../syncServer';
 import { DEFAULT_WORDFLOW_COLORS } from '../types';
@@ -36,6 +37,19 @@ export const WordFlowSettingsDialog: React.FC = () => {
   const [syncingColors, setSyncingColors] = useState(false);
   const [colorMsg, setColorMsg] = useState('');
   const [localMsg, setLocalMsg] = useState('');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleNativeKeyDown = (event: CustomEvent) => {
+      if (event.detail?.keyName !== 'Back') return false;
+      setSettingsOpen(false);
+      return true;
+    };
+    eventDispatcher.onSync('native-key-down', handleNativeKeyDown);
+    return () => {
+      eventDispatcher.offSync('native-key-down', handleNativeKeyDown);
+    };
+  }, [isOpen, setSettingsOpen]);
 
   if (!isOpen) return null;
 

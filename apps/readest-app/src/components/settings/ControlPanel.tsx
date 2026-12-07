@@ -658,7 +658,10 @@ const ControlPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRes
                 ariaLabel={_('Swipe Left')}
                 value={swipeLeftAction}
                 options={swipeActionOptions}
-                disabled={isDisableSwipe || isScrolledMode}
+                disabled={
+                  isDisableSwipe ||
+                  (isScrolledMode && viewSettings.scrolledDirection === 'horizontal')
+                }
                 onChange={(event) =>
                   setSwipeLeftAction(resolveSwipePreference(event.target.value, 'left'))
                 }
@@ -672,7 +675,10 @@ const ControlPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterRes
                 ariaLabel={_('Swipe Right')}
                 value={swipeRightAction}
                 options={swipeActionOptions}
-                disabled={isDisableSwipe || isScrolledMode}
+                disabled={
+                  isDisableSwipe ||
+                  (isScrolledMode && viewSettings.scrolledDirection === 'horizontal')
+                }
                 onChange={(event) =>
                   setSwipeRightAction(resolveSwipePreference(event.target.value, 'right'))
                 }

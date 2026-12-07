@@ -19,6 +19,7 @@ import {
   fetchServerColors,
   normalizeSyncServerUrl,
   testSyncServerConnection,
+  translateSentenceViaServer,
 } from '@/wordflow/syncServer';
 import { WF_STATUS, type WordFlowEntry } from '@/wordflow/types';
 
@@ -281,5 +282,37 @@ describe('WordFlow Readest module', () => {
     expect(byTerm.get('studying')).toBe(WF_STATUS.RECOGNIZED);
 
     detachWordFlowFromDocument(doc);
+  });
+
+  it('translates sentences in real time via Sync Server /v1/translate', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ translation: '他迅速地跑了过去。', cached: false }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    const translated = await translateSentenceViaServer(
+      { url: 'https://sync.example.com/', apiToken: 'secret-token' },
+      {
+        text: 'He ran quickly across the room.',
+        focusTerm: 'ran',
+        contextStableId: 'ctx-123',
+      },
+    );
+
+    expect(translated).toBe('他迅速地跑了过去。');
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchSpy.mock.calls[0]!;
+    expect(url).toBe('https://sync.example.com/v1/translate');
+    expect(init?.method).toBe('POST');
+    const body = JSON.parse(String(init?.body || '{}'));
+    expect(body).toMatchObject({
+      text: 'He ran quickly across the room.',
+      sourceLang: 'en',
+      focusTerm: 'ran',
+      contextStableId: 'ctx-123',
+    });
+    fetchSpy.mockRestore();
   });
 });

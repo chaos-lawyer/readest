@@ -180,6 +180,45 @@ export async function fetchServerColors(
   }
 }
 
+export async function translateSentenceViaServer(
+  config: SyncServerConfig,
+  params: {
+    text: string;
+    focusTerm?: string;
+    contextStableId?: string;
+    sourceLang?: string;
+    targetLang?: string;
+  },
+): Promise<string | null> {
+  const cleanText = params.text.trim();
+  if (!cleanText || !config.url?.trim()) return null;
+  try {
+    const baseUrl = normalizeSyncServerUrl(config.url);
+    const headers = buildSyncServerHeaders(config);
+    const res = await fetchWithTimeout(
+      `${baseUrl}/v1/translate`,
+      {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: cleanText.slice(0, 4000),
+          sourceLang: params.sourceLang || 'en',
+          ...(params.targetLang ? { targetLang: params.targetLang } : {}),
+          focusTerm: String(params.focusTerm || '').slice(0, 200),
+          ...(params.contextStableId ? { contextStableId: params.contextStableId } : {}),
+        }),
+      },
+      15000,
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as { translation?: string };
+    const translated = String(data?.translation || '').trim();
+    return translated || null;
+  } catch {
+    return null;
+  }
+}
+
 export async function syncWithServer(config: SyncServerConfig): Promise<{
   syncedAt: string;
   pushedEntries: number;
