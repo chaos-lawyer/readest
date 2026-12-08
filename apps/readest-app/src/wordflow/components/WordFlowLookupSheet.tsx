@@ -2,6 +2,11 @@
 
 import { Check, Loader2, Pencil, Pin, Volume2, X } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
+import { useEnv } from '@/context/EnvContext';
+import { useReaderStore } from '@/store/readerStore';
+import { useSettingsStore } from '@/store/settingsStore';
+import { useThemeStore } from '@/store/themeStore';
+import { setSystemUIVisibility } from '@/utils/bridge';
 import { eventDispatcher } from '@/utils/event';
 import { lookupDictionary, normalizeDefinitionItems } from '../dictionary';
 import { cancelHoverLookupClose, scheduleHoverLookupClose } from '../highlighter';
@@ -51,6 +56,7 @@ function buildStatusButtonStyle(
 }
 
 export const WordFlowLookupSheet: React.FC = () => {
+  const { appService } = useEnv();
   const activeLookup = useWordFlowStore((s) => s.activeLookup);
   const settings = useWordFlowStore((s) => s.settings);
   const entriesVersion = useWordFlowStore((s) => s.entriesVersion);
@@ -106,6 +112,8 @@ export const WordFlowLookupSheet: React.FC = () => {
             setSentenceTranslation(
               String(matchedCtx.translation || matchedCtx.sentenceTranslation || '').trim(),
             );
+          } else {
+            setSentenceTranslation('');
           }
         }
       }
@@ -138,15 +146,15 @@ export const WordFlowLookupSheet: React.FC = () => {
     };
   }, [activeLookup, settings]);
 
-  // Refresh sentence translation when background translation completes
+  // Refresh sentence translation when background translation completes (exact sentence match only)
   useEffect(() => {
     if (!entry || !sentence.trim() || editing) return;
     let cancelled = false;
     void getContextsForEntry(entry.stableId).then((contexts) => {
       if (cancelled) return;
-      const matched = contexts.find((c) => c.sentence.trim() === sentence.trim()) || contexts[0];
+      const matched = contexts.find((c) => c.sentence.trim() === sentence.trim());
       const trans = String(matched?.translation || matched?.sentenceTranslation || '').trim();
-      if (trans) setSentenceTranslation(trans);
+      setSentenceTranslation(trans);
     });
     return () => {
       cancelled = true;
@@ -191,23 +199,42 @@ export const WordFlowLookupSheet: React.FC = () => {
     [activeLookup, customDef, dictResult, saveWord, saving, sentence],
   );
 
+  const restoreMobileSystemUI = useCallback(() => {
+    if (!appService?.isMobileApp) return;
+    const apply = () => {
+      const { hoveredBookKey } = useReaderStore.getState();
+      const { settings: appSettings } = useSettingsStore.getState();
+      const { isDarkMode, systemUIAlwaysHidden, dismissSystemUI } = useThemeStore.getState();
+      const systemUIVisible = !!hoveredBookKey || !!appSettings.alwaysShowStatusBar;
+      const visible = Boolean(systemUIVisible && !systemUIAlwaysHidden);
+      if (!visible) {
+        void setSystemUIVisibility({ visible: false, darkMode: isDarkMode });
+        dismissSystemUI();
+      }
+    };
+    apply();
+    window.setTimeout(apply, 180);
+  }, [appService?.isMobileApp]);
+
   // Android Back button: close lookup sheet (or exit edit mode first) instead of exiting the book
   useEffect(() => {
     if (!activeLookup) return;
     const handleNativeKeyDown = (event: CustomEvent) => {
       if (event.detail?.keyName !== 'Back') return false;
+      (document.activeElement as HTMLElement | null)?.blur?.();
       if (editing) {
         setEditing(false);
       } else {
         closeLookup();
       }
+      restoreMobileSystemUI();
       return true;
     };
     eventDispatcher.onSync('native-key-down', handleNativeKeyDown);
     return () => {
       eventDispatcher.offSync('native-key-down', handleNativeKeyDown);
     };
-  }, [activeLookup, editing, closeLookup]);
+  }, [activeLookup, editing, closeLookup, restoreMobileSystemUI]);
 
   // Desktop keyboard shortcuts: 1-4 for status, Escape to close
   useEffect(() => {

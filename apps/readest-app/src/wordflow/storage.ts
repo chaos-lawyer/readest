@@ -350,6 +350,7 @@ export interface SaveWordInput {
   lemmaMatchingEnabled?: boolean;
   saveAsExactForm?: boolean;
   dictLemmaHint?: string;
+  maxContexts?: number;
 }
 
 export interface SaveWordResult {
@@ -492,6 +493,29 @@ export async function saveWordEntry(input: SaveWordInput): Promise<SaveWordResul
       contextStore.put(savedContext);
       contextNeedsTranslation = manualTrans === undefined && !nextTranslation;
     } else {
+      const maxContexts = Math.max(1, Math.min(20, Math.floor(Number(input.maxContexts) || 3)));
+      if (existingContexts.length >= maxContexts) {
+        const sortedContexts = [...existingContexts].sort(
+          (a, b) => (a.createdAt || 0) - (b.createdAt || 0) || a.stableId.localeCompare(b.stableId),
+        );
+        const explicitPinned = String(mergedEntry.ankiExampleStableId || '').trim();
+        const hasExplicitPinned =
+          explicitPinned && sortedContexts.some((c) => c.stableId === explicitPinned);
+        const protectedId = hasExplicitPinned
+          ? explicitPinned
+          : String(sortedContexts[0]?.stableId || '').trim();
+        const evictable = protectedId
+          ? sortedContexts.filter((c) => c.stableId !== protectedId)
+          : sortedContexts;
+        const toRemoveCount = Math.min(evictable.length, sortedContexts.length - maxContexts + 1);
+        for (let i = 0; i < toRemoveCount; i++) {
+          const victim = evictable[i];
+          if (victim) {
+            contextStore.delete(victim.stableId);
+          }
+        }
+      }
+
       const initialTranslation = manualTrans || '';
       savedContext = {
         stableId: createStableId('context'),

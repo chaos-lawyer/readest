@@ -2,7 +2,12 @@
 
 import { Download, Loader2, Palette, RefreshCw, Server, Upload, X } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
+import { useEnv } from '@/context/EnvContext';
 import { useTranslation } from '@/hooks/useTranslation';
+import { useReaderStore } from '@/store/readerStore';
+import { useSettingsStore } from '@/store/settingsStore';
+import { useThemeStore } from '@/store/themeStore';
+import { setSystemUIVisibility } from '@/utils/bridge';
 import { eventDispatcher } from '@/utils/event';
 import { useWordFlowStore } from '../store';
 import { extractSyncServerConfig, testSyncServerConnection } from '../syncServer';
@@ -19,6 +24,7 @@ const PRESET_NAMES: Record<string, string> = {
 
 export const WordFlowSettingsDialog: React.FC = () => {
   const _ = useTranslation();
+  const { appService } = useEnv();
   const isOpen = useWordFlowStore((s) => s.isSettingsOpen);
   const setSettingsOpen = useWordFlowStore((s) => s.setSettingsOpen);
   const settings = useWordFlowStore((s) => s.settings);
@@ -42,14 +48,31 @@ export const WordFlowSettingsDialog: React.FC = () => {
     if (!isOpen) return;
     const handleNativeKeyDown = (event: CustomEvent) => {
       if (event.detail?.keyName !== 'Back') return false;
+      (document.activeElement as HTMLElement | null)?.blur?.();
       setSettingsOpen(false);
+      if (appService?.isMobileApp) {
+        const apply = () => {
+          const { hoveredBookKey } = useReaderStore.getState();
+          const { settings: appSettings } = useSettingsStore.getState();
+          const { isDarkMode, systemUIAlwaysHidden, dismissSystemUI } = useThemeStore.getState();
+          const visible = Boolean(
+            (!!hoveredBookKey || !!appSettings.alwaysShowStatusBar) && !systemUIAlwaysHidden,
+          );
+          if (!visible) {
+            void setSystemUIVisibility({ visible: false, darkMode: isDarkMode });
+            dismissSystemUI();
+          }
+        };
+        apply();
+        window.setTimeout(apply, 180);
+      }
       return true;
     };
     eventDispatcher.onSync('native-key-down', handleNativeKeyDown);
     return () => {
       eventDispatcher.offSync('native-key-down', handleNativeKeyDown);
     };
-  }, [isOpen, setSettingsOpen]);
+  }, [isOpen, setSettingsOpen, appService?.isMobileApp]);
 
   if (!isOpen) return null;
 

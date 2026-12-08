@@ -282,6 +282,7 @@ export const useWordFlowStore = create<WordFlowState>((set, get) => ({
       ...input,
       lemmaMatchingEnabled:
         input.lemmaMatchingEnabled ?? get().settings.lemmaMatchingEnabled !== false,
+      maxContexts: input.maxContexts ?? get().settings.maxContextsPerWord ?? 3,
     });
     await get().refreshEntries();
 
@@ -383,6 +384,7 @@ export const useWordFlowStore = create<WordFlowState>((set, get) => ({
         syncServerLastSync: result.syncedAt,
         ...(result.colors ? { colors: result.colors } : {}),
         ...(result.colorPreset ? { colorPreset: result.colorPreset } : {}),
+        ...(result.maxContextsPerWord ? { maxContextsPerWord: result.maxContextsPerWord } : {}),
       };
       set((state) => {
         const next = { ...state.settings, ...nextPatch };

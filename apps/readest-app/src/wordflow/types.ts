@@ -51,6 +51,7 @@ export interface WordFlowEntry {
   phonetics?: WordFlowPhonetics;
   customDefinition?: string;
   ankiNoteId?: number | null;
+  ankiExampleStableId?: string;
   createdAt: number;
   updatedAt: number;
   lastSeenAt: number;
@@ -126,6 +127,7 @@ export interface WordFlowSettings {
   lemmaMatchingEnabled: boolean;
   hoverLookupEnabled: boolean;
   hoverDelayMs: number;
+  maxContextsPerWord: number;
   colors: WordFlowColors;
   colorPreset: string;
   syncServerEnabled: boolean;
@@ -143,6 +145,7 @@ export const DEFAULT_WORDFLOW_SETTINGS: WordFlowSettings = {
   lemmaMatchingEnabled: true,
   hoverLookupEnabled: true,
   hoverDelayMs: 260,
+  maxContextsPerWord: 3,
   colors: { ...DEFAULT_WORDFLOW_COLORS },
   colorPreset: 'classic',
   syncServerEnabled: false,

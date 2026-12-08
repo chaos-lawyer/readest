@@ -219,6 +219,27 @@ export async function translateSentenceViaServer(
   }
 }
 
+export async function fetchServerVocabConfig(
+  config: SyncServerConfig,
+): Promise<{ maxContextsPerWord: number } | null> {
+  try {
+    const baseUrl = normalizeSyncServerUrl(config.url);
+    const headers = buildSyncServerHeaders(config);
+    const res = await fetchWithTimeout(
+      `${baseUrl}/v1/vocab/config`,
+      { method: 'GET', headers },
+      8000,
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as { maxContextsPerWord?: number };
+    const maxCtx = Number(data?.maxContextsPerWord);
+    if (!Number.isInteger(maxCtx) || maxCtx < 1 || maxCtx > 20) return null;
+    return { maxContextsPerWord: maxCtx };
+  } catch {
+    return null;
+  }
+}
+
 export async function syncWithServer(config: SyncServerConfig): Promise<{
   syncedAt: string;
   pushedEntries: number;
@@ -226,6 +247,7 @@ export async function syncWithServer(config: SyncServerConfig): Promise<{
   serverSeq: number;
   colors?: WordFlowColors;
   colorPreset?: string;
+  maxContextsPerWord?: number;
 }> {
   const baseUrl = normalizeSyncServerUrl(config.url);
   const headers = buildSyncServerHeaders(config);
@@ -409,6 +431,7 @@ export async function syncWithServer(config: SyncServerConfig): Promise<{
             : [],
           phonetics: (raw['phonetics'] as WordFlowBackupV5['entries'][number]['phonetics']) || {},
           customDefinition: String(raw['userNote'] || ''),
+          ankiExampleStableId: String(raw['ankiExampleStableId'] || ''),
           createdAt: Number(raw['createdAt'] || Date.now()),
           updatedAt: Number(raw['updatedAt'] || Date.now()),
           lastSeenAt: Number(raw['updatedAt'] || Date.now()),
@@ -479,12 +502,16 @@ export async function syncWithServer(config: SyncServerConfig): Promise<{
   }
 
   saveCursor(cursor);
-  const colorResult = await fetchServerColors(config);
+  const [colorResult, vocabConfig] = await Promise.all([
+    fetchServerColors(config),
+    fetchServerVocabConfig(config),
+  ]);
   return {
     syncedAt: new Date().toISOString(),
     pushedEntries: pushData.accepted?.entries ?? 0,
     pulledEntries: pulledEntries.length,
     serverSeq,
     ...(colorResult ? { colors: colorResult.colors, colorPreset: colorResult.preset } : {}),
+    ...(vocabConfig ? { maxContextsPerWord: vocabConfig.maxContextsPerWord } : {}),
   };
 }
