@@ -890,90 +890,92 @@ class NativeBridgePlugin(private val activity: Activity): Plugin(activity) {
     fun set_system_ui_visibility(invoke: Invoke) {
         val args = invoke.parseArgs(SetSystemUIVisibilityRequestArgs::class.java)
         val visible = args.visible ?: false
-        var isDarkMode = args.darkMode ?: false
-        val ret = JSObject()
-        try {
-            val window = activity.window
-            val decorView = window.decorView
-            if (!visible) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    window.attributes.layoutInDisplayCutoutMode =
-                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                }
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                @Suppress("DEPRECATION")
-                window.setDecorFitsSystemWindows(false)
-                val controller = window.insetsController
-                if (controller != null) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                    } else {
-                        val compatController = WindowCompat.getInsetsController(window, decorView)
-                        compatController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        val isDarkMode = args.darkMode ?: false
+        activity.runOnUiThread {
+            val ret = JSObject()
+            try {
+                val window = activity.window
+                val decorView = window.decorView
+                if (!visible) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        window.attributes.layoutInDisplayCutoutMode =
+                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                     }
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    @Suppress("DEPRECATION")
+                    window.setDecorFitsSystemWindows(false)
+                    val controller = window.insetsController
+                    if (controller != null) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                        } else {
+                            val compatController = WindowCompat.getInsetsController(window, decorView)
+                            compatController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                        }
 
-                    if (isDarkMode) {
-                        controller.setSystemBarsAppearance(
-                            0,
-                            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                        )
-                    } else {
-                        controller.setSystemBarsAppearance(
-                            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS,
-                            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                        )
+                        if (isDarkMode) {
+                            controller.setSystemBarsAppearance(
+                                0,
+                                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            )
+                        } else {
+                            controller.setSystemBarsAppearance(
+                                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS,
+                                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            )
+                        }
+                        if (visible) {
+                            controller.show(WindowInsets.Type.statusBars())
+                            controller.hide(WindowInsets.Type.navigationBars())
+                        } else {
+                            controller.hide(WindowInsets.Type.systemBars())
+                        }
                     }
-                    if (visible) {
-                        controller.show(WindowInsets.Type.statusBars())
-                        controller.hide(WindowInsets.Type.navigationBars())
-                    } else {
-                        controller.hide(WindowInsets.Type.systemBars())
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val compatController = WindowCompat.getInsetsController(window, decorView)
+                    compatController.let {
+                        it.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                        if (!isDarkMode) {
+                            it.isAppearanceLightStatusBars = true
+                        } else {
+                            it.isAppearanceLightStatusBars = false
+                        }
+                        if (visible) {
+                            it.show(WindowInsetsCompat.Type.statusBars())
+                            it.hide(WindowInsetsCompat.Type.navigationBars())
+                        } else {
+                            it.hide(WindowInsetsCompat.Type.systemBars())
+                        }
                     }
-                }
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val compatController = WindowCompat.getInsetsController(window, decorView)
-                compatController.let {
-                    it.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                    if (!isDarkMode) {
-                        it.isAppearanceLightStatusBars = true
-                    } else {
-                        it.isAppearanceLightStatusBars = false
-                    }
-                    if (visible) {
-                        it.show(WindowInsetsCompat.Type.statusBars())
-                        it.hide(WindowInsetsCompat.Type.navigationBars())
-                    } else {
-                        it.hide(WindowInsetsCompat.Type.systemBars())
-                    }
-                }
-            } else {
-                @Suppress("DEPRECATION")
-                decorView.systemUiVisibility = buildList {
-                    add(View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
-                    add(View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
-                    add(View.SYSTEM_UI_FLAG_HIDE_NAVIGATION)
-                    add(View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN)
-                    add(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY)
+                } else {
+                    @Suppress("DEPRECATION")
+                    decorView.systemUiVisibility = buildList {
+                        add(View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
+                        add(View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
+                        add(View.SYSTEM_UI_FLAG_HIDE_NAVIGATION)
+                        add(View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN)
+                        add(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY)
 
-                    if (!visible) {
-                        add(View.SYSTEM_UI_FLAG_FULLSCREEN)
-                    }
-                    if (visible && !isDarkMode) {
-                        add(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR)
-                    }
-                }.reduce { acc, flag -> acc or flag }
+                        if (!visible) {
+                            add(View.SYSTEM_UI_FLAG_FULLSCREEN)
+                        }
+                        if (visible && !isDarkMode) {
+                            add(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR)
+                        }
+                    }.reduce { acc, flag -> acc or flag }
+                }
+                @Suppress("DEPRECATION")
+                window.statusBarColor = Color.TRANSPARENT
+                @Suppress("DEPRECATION")
+                window.navigationBarColor = Color.TRANSPARENT
+                ret.put("success", true)
+            } catch (e: Exception) {
+                ret.put("success", false)
+                ret.put("error", e.message)
             }
-            @Suppress("DEPRECATION")
-            window.statusBarColor = Color.TRANSPARENT
-            @Suppress("DEPRECATION")
-            window.navigationBarColor = Color.TRANSPARENT
-            ret.put("success", true)
-        } catch (e: Exception) {
-            ret.put("success", false)
-            ret.put("error", e.message)
+            invoke.resolve(ret)
         }
-        invoke.resolve(ret)
     }
 
     @Command

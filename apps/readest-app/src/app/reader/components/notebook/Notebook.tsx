@@ -14,6 +14,7 @@ import { useEnv } from '@/context/EnvContext';
 import { isTauriAppPlatform } from '@/services/environment';
 import { useSwipeToDismiss } from '@/hooks/useSwipeToDismiss';
 import { usePanelResize } from '@/hooks/usePanelResize';
+import { usePanelPresence } from '@/hooks/usePanelPresence';
 import { eventDispatcher } from '@/utils/event';
 import { BookNote } from '@/types/book';
 import { getBookDirFromLanguage } from '@/utils/book';
@@ -209,19 +210,38 @@ const Notebook: React.FC = () => {
 
   const bookData = useBookData(sideBarBookKey);
   const bookConfig = useBookConfig(sideBarBookKey);
+  const viewSettings = sideBarBookKey ? getViewSettings(sideBarBookKey) : undefined;
+  const disablePanelAnimation = Boolean(viewSettings?.isEink || isNotebookPinned);
+  const { shouldRender: shouldRenderNotebook, isEntered: isNotebookEntered } = usePanelPresence(
+    isNotebookVisible,
+    disablePanelAnimation,
+  );
+
+  useEffect(() => {
+    if (isNotebookVisible && notebookRef.current) {
+      notebookRef.current.style.transform = '';
+      notebookRef.current.style.transition = '';
+    }
+  }, [isNotebookVisible, notebookRef]);
+
   if (!sideBarBookKey) return null;
   const excerptNotes = (bookConfig?.booknotes ?? [])
     .filter((note) => note.type === 'excerpt' && note.text && !note.deletedAt)
     .sort((a, b) => a.createdAt - b.createdAt);
-  const viewSettings = getViewSettings(sideBarBookKey);
   if (!bookData?.bookDoc) return null;
   const languageDir = getBookDirFromLanguage(bookData.bookDoc.metadata.language);
 
-  return isNotebookVisible ? (
+  return shouldRenderNotebook ? (
     <>
       {!isNotebookPinned && (
         <Overlay
-          className={clsx('z-[45]', viewSettings?.isEink ? '' : 'bg-black/50 sm:bg-black/20')}
+          className={clsx(
+            'z-[45]',
+            viewSettings?.isEink ? '' : 'bg-black/50 sm:bg-black/20',
+            !disablePanelAnimation && 'transition-opacity duration-200 ease-out',
+            !disablePanelAnimation &&
+              (isNotebookEntered ? 'opacity-100' : 'pointer-events-none opacity-0'),
+          )}
           onDismiss={hideNotebook}
         />
       )}
@@ -229,7 +249,11 @@ const Notebook: React.FC = () => {
         ref={notebookRef}
         className={clsx(
           'notebook-container right-0 flex min-w-60 select-none flex-col',
-          'full-height font-sans text-base font-normal transition-[padding-top] duration-300 sm:text-sm',
+          disablePanelAnimation
+            ? 'full-height font-sans text-base font-normal transition-[padding-top] duration-300 sm:text-sm'
+            : 'full-height font-sans text-base font-normal transition-[transform,padding-top] duration-200 ease-out will-change-transform sm:text-sm',
+          !disablePanelAnimation &&
+            (isNotebookEntered ? 'translate-x-0' : 'pointer-events-none translate-x-full'),
           viewSettings?.isEink ? 'bg-base-100' : 'bg-base-200',
           appService?.hasRoundedWindow && 'rounded-window-top-right rounded-window-bottom-right',
           isNotebookPinned ? 'z-20' : 'z-[45] shadow-2xl',
@@ -238,6 +262,7 @@ const Notebook: React.FC = () => {
         )}
         role='group'
         aria-label={_('Notebook')}
+        aria-hidden={!isNotebookVisible || undefined}
         dir={viewSettings?.rtl && languageDir === 'rtl' ? 'rtl' : 'ltr'}
         style={{
           width: isMobile ? '100%' : notebookWidth,

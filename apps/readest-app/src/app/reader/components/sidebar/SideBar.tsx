@@ -12,6 +12,7 @@ import { getPanelHorizontalInsetStyle, getPanelTopInset } from '@/utils/insets';
 import { useEnv } from '@/context/EnvContext';
 import { useSwipeToDismiss } from '@/hooks/useSwipeToDismiss';
 import { usePanelResize } from '@/hooks/usePanelResize';
+import { usePanelPresence } from '@/hooks/usePanelPresence';
 import { useThemeStore } from '@/store/themeStore';
 import { Overlay } from '@/components/Overlay';
 import useShortcuts from '@/hooks/useShortcuts';
@@ -192,9 +193,22 @@ const SideBar = ({}) => {
 
   const bookData = useBookData(sideBarBookKey);
   const bookConfig = useBookConfig(sideBarBookKey);
+  const viewSettings = sideBarBookKey ? getViewSettings(sideBarBookKey) : undefined;
+  const disablePanelAnimation = Boolean(viewSettings?.isEink || isSideBarPinned);
+  const { shouldRender: shouldRenderSideBar, isEntered: isSideBarEntered } = usePanelPresence(
+    isSideBarVisible,
+    disablePanelAnimation,
+  );
+
+  useEffect(() => {
+    if (isSideBarVisible && sidebarRef.current) {
+      sidebarRef.current.style.transform = '';
+      sidebarRef.current.style.transition = '';
+    }
+  }, [isSideBarVisible, sidebarRef]);
+
   if (!sideBarBookKey) return null;
 
-  const viewSettings = getViewSettings(sideBarBookKey);
   if (!bookData || !bookData.book || !bookData.bookDoc) {
     return null;
   }
@@ -204,11 +218,17 @@ const SideBar = ({}) => {
   // search in the toolbar instead of the in-book text search.
   const isAnnotationsTab = bookConfig?.viewSettings?.sideBarTab === 'annotations';
 
-  return isSideBarVisible ? (
+  return shouldRenderSideBar ? (
     <>
       {!isSideBarPinned && (
         <Overlay
-          className={clsx('z-[45]', viewSettings?.isEink ? '' : 'bg-black/50 sm:bg-black/20')}
+          className={clsx(
+            'z-[45]',
+            viewSettings?.isEink ? '' : 'bg-black/50 sm:bg-black/20',
+            !disablePanelAnimation && 'transition-opacity duration-200 ease-out',
+            !disablePanelAnimation &&
+              (isSideBarEntered ? 'opacity-100' : 'pointer-events-none opacity-0'),
+          )}
           onDismiss={handleClickOverlay}
         />
       )}
@@ -216,7 +236,12 @@ const SideBar = ({}) => {
         ref={sidebarRef}
         className={clsx(
           'sidebar-container flex min-w-60 select-none flex-col',
-          'full-height transition-[padding-top] duration-300',
+          !isSideBarPinned && 'left-0',
+          disablePanelAnimation
+            ? 'full-height transition-[padding-top] duration-300'
+            : 'full-height transition-[transform,padding-top] duration-200 ease-out will-change-transform',
+          !disablePanelAnimation &&
+            (isSideBarEntered ? 'translate-x-0' : 'pointer-events-none -translate-x-full'),
           viewSettings?.isEink ? 'bg-base-100' : 'bg-base-200',
           appService?.hasRoundedWindow && 'rounded-window-top-left rounded-window-bottom-left',
           isSideBarPinned ? 'z-20' : 'z-[45] shadow-2xl',
@@ -225,6 +250,7 @@ const SideBar = ({}) => {
         )}
         role='navigation'
         aria-label={_('Sidebar')}
+        aria-hidden={!isSideBarVisible || undefined}
         dir={viewSettings?.rtl && languageDir === 'rtl' ? 'rtl' : 'ltr'}
         style={{
           width: isMobile ? '100%' : `${sideBarWidth}`,

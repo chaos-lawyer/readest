@@ -275,10 +275,35 @@ export async function findMatchingEntry(
 
 export async function getContextsForEntry(entryStableId: string): Promise<WordFlowContext[]> {
   const db = await openDb();
-  const tx = db.transaction('contexts', 'readonly');
+  const tx = db.transaction(['contexts', 'sources'], 'readonly');
   const index = tx.objectStore('contexts').index('entryStableId');
   const rows = (await reqToPromise(index.getAll(entryStableId))) as WordFlowContext[];
-  return rows.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+  const sourceStore = tx.objectStore('sources');
+  const missingIds = [
+    ...new Set(
+      rows
+        .filter((row) => row.sourceStableId && (!row.sourceTitle || !row.sourceUrl))
+        .map((row) => row.sourceStableId as string),
+    ),
+  ];
+  const sourceMap = new Map<string, WordFlowSource>();
+  for (const sourceId of missingIds) {
+    const src = (await reqToPromise(sourceStore.get(sourceId))) as WordFlowSource | undefined;
+    if (src) sourceMap.set(sourceId, src);
+  }
+  const enriched = rows.map((row) => {
+    if (!row.sourceStableId) return row;
+    const src = sourceMap.get(row.sourceStableId);
+    if (!src) return row;
+    return {
+      ...row,
+      sourceTitle: row.sourceTitle || src.title || '',
+      sourceUrl: row.sourceUrl || src.url || '',
+    };
+  });
+  return enriched.sort(
+    (a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0),
+  );
 }
 
 export async function getAllContextsByEntry(): Promise<Map<string, WordFlowContext[]>> {

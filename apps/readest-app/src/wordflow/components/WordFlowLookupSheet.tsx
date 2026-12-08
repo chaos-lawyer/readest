@@ -1,7 +1,7 @@
 'use client';
 
 import { Check, Loader2, Pencil, Pin, Volume2, X } from 'lucide-react';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useEnv } from '@/context/EnvContext';
 import { useReaderStore } from '@/store/readerStore';
 import { useSettingsStore } from '@/store/settingsStore';
@@ -19,6 +19,7 @@ import {
   type DictionaryLookupResult,
   type EntryMatchResult,
   type WordFlowColors,
+  type WordFlowContext,
   type WordFlowEntry,
   type WordFlowStatus,
 } from '../types';
@@ -55,6 +56,24 @@ function buildStatusButtonStyle(
   };
 }
 
+function formatSourceLabel(sourceTitle?: string, sourceUrl?: string, maxLen = 32): string {
+  let title = String(sourceTitle || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!title && sourceUrl) {
+    const rawUrl = String(sourceUrl).trim();
+    if (/^https?:\/\//i.test(rawUrl)) {
+      try {
+        title = new URL(rawUrl).hostname.replace(/^www\./i, '');
+      } catch {
+        // Ignore malformed URL
+      }
+    }
+  }
+  if (!title) return '';
+  return title.length > maxLen ? `${title.slice(0, maxLen - 1).trimEnd()}…` : title;
+}
+
 export const WordFlowLookupSheet: React.FC = () => {
   const { appService } = useEnv();
   const activeLookup = useWordFlowStore((s) => s.activeLookup);
@@ -73,12 +92,61 @@ export const WordFlowLookupSheet: React.FC = () => {
   const [customDef, setCustomDef] = useState('');
   const [sentence, setSentence] = useState('');
   const [sentenceTranslation, setSentenceTranslation] = useState('');
+  const [savedContexts, setSavedContexts] = useState<WordFlowContext[]>([]);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState('');
+  const systemUITimersRef = useRef<number[]>([]);
+
+  const clearSystemUITimers = useCallback(() => {
+    for (const timerId of systemUITimersRef.current) {
+      window.clearTimeout(timerId);
+    }
+    systemUITimersRef.current = [];
+  }, []);
+
+  const restoreMobileSystemUI = useCallback(
+    (clearHovered = false) => {
+      if (!appService?.isMobileApp) return;
+      clearSystemUITimers();
+      const apply = () => {
+        const readerState = useReaderStore.getState();
+        if (clearHovered && readerState.hoveredBookKey) {
+          readerState.setHoveredBookKey(null);
+        }
+        const { hoveredBookKey } = useReaderStore.getState();
+        const { settings: appSettings } = useSettingsStore.getState();
+        const { isDarkMode, systemUIAlwaysHidden, dismissSystemUI } = useThemeStore.getState();
+        const systemUIVisible = !!hoveredBookKey || !!appSettings.alwaysShowStatusBar;
+        const visible = Boolean(systemUIVisible && !systemUIAlwaysHidden);
+        if (!visible) {
+          void setSystemUIVisibility({ visible: false, darkMode: isDarkMode });
+          dismissSystemUI();
+        }
+      };
+      apply();
+      systemUITimersRef.current = [window.setTimeout(apply, 180), window.setTimeout(apply, 420)];
+    },
+    [appService?.isMobileApp, clearSystemUITimers],
+  );
+
+  const handleCloseLookup = useCallback(() => {
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    window.getSelection?.()?.removeAllRanges?.();
+    closeLookup();
+    restoreMobileSystemUI(true);
+  }, [closeLookup, restoreMobileSystemUI]);
+
+  useEffect(() => clearSystemUITimers, [clearSystemUITimers]);
 
   useEffect(() => {
     if (!activeLookup) return;
+    if (appService?.isMobileApp) {
+      clearSystemUITimers();
+      if (useReaderStore.getState().hoveredBookKey) {
+        useReaderStore.getState().setHoveredBookKey(null);
+      }
+    }
     let cancelled = false;
     setLoading(true);
     setEntry(null);
@@ -87,6 +155,7 @@ export const WordFlowLookupSheet: React.FC = () => {
     setCustomDef('');
     setSentence(activeLookup.sentence || '');
     setSentenceTranslation('');
+    setSavedContexts([]);
     setEditing(false);
     setSavedNotice('');
 
@@ -101,19 +170,22 @@ export const WordFlowLookupSheet: React.FC = () => {
         setEntry(existing);
         setCustomDef(existing.customDefinition || '');
         const contexts = await getContextsForEntry(existing.stableId);
-        if (!cancelled && contexts.length > 0) {
-          const matchedCtx = activeLookup.sentence
-            ? contexts.find((c) => c.sentence.trim() === activeLookup.sentence.trim())
-            : contexts[0];
-          if (!activeLookup.sentence && contexts[0]?.sentence) {
-            setSentence(contexts[0].sentence);
-          }
-          if (matchedCtx) {
-            setSentenceTranslation(
-              String(matchedCtx.translation || matchedCtx.sentenceTranslation || '').trim(),
-            );
-          } else {
-            setSentenceTranslation('');
+        if (!cancelled) {
+          setSavedContexts(contexts);
+          if (contexts.length > 0) {
+            const matchedCtx = activeLookup.sentence
+              ? contexts.find((c) => c.sentence.trim() === activeLookup.sentence.trim())
+              : contexts[0];
+            if (!activeLookup.sentence && contexts[0]?.sentence) {
+              setSentence(contexts[0].sentence);
+            }
+            if (matchedCtx) {
+              setSentenceTranslation(
+                String(matchedCtx.translation || matchedCtx.sentenceTranslation || '').trim(),
+              );
+            } else {
+              setSentenceTranslation('');
+            }
           }
         }
       }
@@ -146,15 +218,18 @@ export const WordFlowLookupSheet: React.FC = () => {
     };
   }, [activeLookup, settings]);
 
-  // Refresh sentence translation when background translation completes (exact sentence match only)
+  // Refresh saved contexts and sentence translation when background translation or save completes
   useEffect(() => {
-    if (!entry || !sentence.trim() || editing) return;
+    if (!entry || editing) return;
     let cancelled = false;
     void getContextsForEntry(entry.stableId).then((contexts) => {
       if (cancelled) return;
-      const matched = contexts.find((c) => c.sentence.trim() === sentence.trim());
-      const trans = String(matched?.translation || matched?.sentenceTranslation || '').trim();
-      setSentenceTranslation(trans);
+      setSavedContexts(contexts);
+      if (sentence.trim()) {
+        const matched = contexts.find((c) => c.sentence.trim() === sentence.trim());
+        const trans = String(matched?.translation || matched?.sentenceTranslation || '').trim();
+        setSentenceTranslation(trans);
+      }
     });
     return () => {
       cancelled = true;
@@ -199,23 +274,6 @@ export const WordFlowLookupSheet: React.FC = () => {
     [activeLookup, customDef, dictResult, saveWord, saving, sentence],
   );
 
-  const restoreMobileSystemUI = useCallback(() => {
-    if (!appService?.isMobileApp) return;
-    const apply = () => {
-      const { hoveredBookKey } = useReaderStore.getState();
-      const { settings: appSettings } = useSettingsStore.getState();
-      const { isDarkMode, systemUIAlwaysHidden, dismissSystemUI } = useThemeStore.getState();
-      const systemUIVisible = !!hoveredBookKey || !!appSettings.alwaysShowStatusBar;
-      const visible = Boolean(systemUIVisible && !systemUIAlwaysHidden);
-      if (!visible) {
-        void setSystemUIVisibility({ visible: false, darkMode: isDarkMode });
-        dismissSystemUI();
-      }
-    };
-    apply();
-    window.setTimeout(apply, 180);
-  }, [appService?.isMobileApp]);
-
   // Android Back button: close lookup sheet (or exit edit mode first) instead of exiting the book
   useEffect(() => {
     if (!activeLookup) return;
@@ -224,17 +282,17 @@ export const WordFlowLookupSheet: React.FC = () => {
       (document.activeElement as HTMLElement | null)?.blur?.();
       if (editing) {
         setEditing(false);
+        restoreMobileSystemUI(false);
       } else {
-        closeLookup();
+        handleCloseLookup();
       }
-      restoreMobileSystemUI();
       return true;
     };
     eventDispatcher.onSync('native-key-down', handleNativeKeyDown);
     return () => {
       eventDispatcher.offSync('native-key-down', handleNativeKeyDown);
     };
-  }, [activeLookup, editing, closeLookup, restoreMobileSystemUI]);
+  }, [activeLookup, editing, handleCloseLookup, restoreMobileSystemUI]);
 
   // Desktop keyboard shortcuts: 1-4 for status, Escape to close
   useEffect(() => {
@@ -409,7 +467,7 @@ export const WordFlowLookupSheet: React.FC = () => {
           <button
             type='button'
             className='btn btn-ghost btn-xs btn-circle'
-            onClick={closeLookup}
+            onClick={handleCloseLookup}
             title='关闭'
           >
             <X size={16} />
@@ -492,17 +550,74 @@ export const WordFlowLookupSheet: React.FC = () => {
       </div>
 
       {/* Context sentence */}
-      {!editing && sentence && (
-        <div className='bg-base-200/70 mt-3 rounded-lg p-2.5 text-xs leading-relaxed'>
-          <div className='text-base-content/50 mb-1 text-[11px]'>当前例句</div>
-          <div>{sentence}</div>
-          {sentenceTranslation && (
-            <div className='text-base-content/75 mt-1.5 border-t border-base-300/60 pt-1.5'>
-              {sentenceTranslation}
+      {!editing &&
+        sentence &&
+        (() => {
+          const matchedSaved = savedContexts.find((c) => c.sentence.trim() === sentence.trim());
+          const currentSourceLabel = formatSourceLabel(
+            matchedSaved?.sourceTitle || activeLookup.bookTitle,
+            matchedSaved?.sourceUrl || '',
+          );
+          return (
+            <div className='bg-base-200/70 mt-3 rounded-lg p-2.5 text-xs leading-relaxed'>
+              <div className='text-base-content/50 mb-1 text-[11px]'>当前例句</div>
+              <div>
+                {sentence}
+                {currentSourceLabel && (
+                  <span className='text-base-content/50 ml-1.5 text-[11px]'>
+                    — {currentSourceLabel}
+                  </span>
+                )}
+              </div>
+              {sentenceTranslation && (
+                <div className='text-base-content/75 mt-1.5 border-t border-base-300/60 pt-1.5'>
+                  {sentenceTranslation}
+                </div>
+              )}
             </div>
-          )}
-        </div>
-      )}
+          );
+        })()}
+
+      {/* Previously saved historical contexts */}
+      {!editing &&
+        (() => {
+          const normalizedCurrent = sentence.trim();
+          const historicalContexts = savedContexts.filter(
+            (ctx) => ctx.sentence.trim() && ctx.sentence.trim() !== normalizedCurrent,
+          );
+          if (historicalContexts.length === 0) return null;
+          return (
+            <div className='bg-base-200/50 border-base-300/60 mt-2.5 rounded-lg border p-2.5 text-xs leading-relaxed'>
+              <div className='text-base-content/50 mb-1.5 text-[11px]'>
+                已保存例句 ({historicalContexts.length})
+              </div>
+              <div className='max-h-40 space-y-2 overflow-y-auto pr-0.5'>
+                {historicalContexts.map((ctx) => {
+                  const ctxTrans = String(ctx.translation || ctx.sentenceTranslation || '').trim();
+                  const ctxSourceLabel = formatSourceLabel(ctx.sourceTitle, ctx.sourceUrl);
+                  return (
+                    <div
+                      key={ctx.stableId}
+                      className='border-base-300/50 border-t pt-2 first:border-t-0 first:pt-0'
+                    >
+                      <div>
+                        {ctx.sentence}
+                        {ctxSourceLabel && (
+                          <span className='text-base-content/50 ml-1.5 text-[11px]'>
+                            — {ctxSourceLabel}
+                          </span>
+                        )}
+                      </div>
+                      {ctxTrans && (
+                        <div className='text-base-content/75 mt-1 text-[11px]'>{ctxTrans}</div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()}
 
       {/* Inline Editor */}
       {editing && (
@@ -566,7 +681,7 @@ export const WordFlowLookupSheet: React.FC = () => {
   return (
     <div
       className='fixed inset-0 z-50 flex items-end justify-center bg-black/35 sm:items-center sm:p-4'
-      onClick={closeLookup}
+      onClick={handleCloseLookup}
     >
       {cardBody}
     </div>

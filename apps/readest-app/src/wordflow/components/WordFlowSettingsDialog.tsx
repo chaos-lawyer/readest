@@ -65,6 +65,7 @@ export const WordFlowSettingsDialog: React.FC = () => {
         };
         apply();
         window.setTimeout(apply, 180);
+        window.setTimeout(apply, 420);
       }
       return true;
     };
