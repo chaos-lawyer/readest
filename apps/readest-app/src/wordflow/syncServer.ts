@@ -515,3 +515,87 @@ export async function syncWithServer(config: SyncServerConfig): Promise<{
     ...(vocabConfig ? { maxContextsPerWord: vocabConfig.maxContextsPerWord } : {}),
   };
 }
+
+export class SyncServerTtsError extends Error {
+  code: string;
+  status: number;
+  retryAfter: number | null;
+
+  constructor(message: string, code = 'tts_error', status = 502, retryAfter: number | null = null) {
+    super(message);
+    this.name = 'SyncServerTtsError';
+    this.code = code;
+    this.status = status;
+    this.retryAfter = retryAfter;
+  }
+}
+
+export async function synthesizeExampleTtsViaServer(
+  config: SyncServerConfig,
+  params: {
+    text: string;
+    contextStableId?: string;
+    accent?: 'en-US' | 'en-GB';
+    speed?: 'normal' | 'slow';
+  },
+): Promise<{ audioBytes: ArrayBuffer; mimeType: string; cached: boolean }> {
+  const cleanText = String(params.text || '').trim();
+  const cleanContextId = String(params.contextStableId || '').trim();
+  if (!cleanText && !cleanContextId) {
+    throw new SyncServerTtsError('例句文本不能为空', 'invalid_request', 400);
+  }
+
+  const baseUrl = normalizeSyncServerUrl(config.url);
+  const headers = buildSyncServerHeaders(config);
+  const res = await fetchWithTimeout(
+    `${baseUrl}/v1/tts/synthesize`,
+    {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...(cleanText ? { text: cleanText } : {}),
+        ...(cleanContextId ? { contextStableId: cleanContextId } : {}),
+        accent: params.accent === 'en-GB' ? 'en-GB' : 'en-US',
+        speed: params.speed === 'slow' ? 'slow' : 'normal',
+      }),
+    },
+    25_000,
+  );
+
+  if (!res.ok) {
+    let message = `语音合成失败 (HTTP ${res.status})`;
+    let code = 'tts_error';
+    let retryAfter: number | null = null;
+    try {
+      const raw = await res.text();
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          detail?: string | { code?: string; message?: string; retryAfter?: number };
+          message?: string;
+        };
+        if (typeof parsed.detail === 'string') {
+          message = parsed.detail;
+        } else if (parsed.detail && typeof parsed.detail === 'object') {
+          message = parsed.detail.message || parsed.message || message;
+          code = parsed.detail.code || code;
+          retryAfter =
+            typeof parsed.detail.retryAfter === 'number' ? parsed.detail.retryAfter : null;
+        } else if (parsed.message) {
+          message = parsed.message;
+        }
+      }
+    } catch {
+      // Ignore malformed error body
+    }
+    throw new SyncServerTtsError(message, code, res.status, retryAfter);
+  }
+
+  const audioBytes = await res.arrayBuffer();
+  if (!audioBytes || !audioBytes.byteLength) {
+    throw new SyncServerTtsError('服务端返回空音频数据', 'empty_audio', 502);
+  }
+  const rawMime = res.headers.get('content-type') || 'audio/mpeg';
+  const mimeType = rawMime.split(';')[0]?.trim() || 'audio/mpeg';
+  const cached = res.headers.get('x-tts-cache') === 'HIT';
+  return { audioBytes, mimeType, cached };
+}

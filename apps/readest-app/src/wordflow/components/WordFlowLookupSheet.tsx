@@ -1,6 +1,6 @@
 'use client';
 
-import { Check, Loader2, Pencil, Pin, Volume2, X } from 'lucide-react';
+import { Check, Loader2, Pencil, Pin, RotateCw, Square, Volume2, X } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useEnv } from '@/context/EnvContext';
 import { useReaderStore } from '@/store/readerStore';
@@ -12,6 +12,15 @@ import { lookupDictionary, normalizeDefinitionItems } from '../dictionary';
 import { cancelHoverLookupClose, scheduleHoverLookupClose } from '../highlighter';
 import { findMatchingEntry, getContextsForEntry } from '../storage';
 import { useWordFlowStore } from '../store';
+import {
+  getReadestTtsPrefs,
+  playReadestExampleTts,
+  setReadestTtsPrefs,
+  stopReadestExampleTts,
+  type ReadestTtsAccent,
+  type ReadestTtsSpeed,
+  type ReadestTtsState,
+} from '../ttsPlayer';
 import {
   DEFAULT_WORDFLOW_COLORS,
   WF_STATUS,
@@ -96,6 +105,11 @@ export const WordFlowLookupSheet: React.FC = () => {
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState('');
+  const [ttsAccent, setTtsAccent] = useState<ReadestTtsAccent>(() => getReadestTtsPrefs().accent);
+  const [ttsSpeed, setTtsSpeed] = useState<ReadestTtsSpeed>(() => getReadestTtsPrefs().speed);
+  const [ttsPlaybackKey, setTtsPlaybackKey] = useState<string | null>(null);
+  const [ttsPlaybackState, setTtsPlaybackState] = useState<ReadestTtsState>('idle');
+  const [ttsErrorMsg, setTtsErrorMsg] = useState('');
   const systemUITimersRef = useRef<number[]>([]);
 
   const clearSystemUITimers = useCallback(() => {
@@ -131,15 +145,25 @@ export const WordFlowLookupSheet: React.FC = () => {
   );
 
   const handleCloseLookup = useCallback(() => {
+    stopReadestExampleTts();
     (document.activeElement as HTMLElement | null)?.blur?.();
     window.getSelection?.()?.removeAllRanges?.();
     closeLookup();
     restoreMobileSystemUI(true);
   }, [closeLookup, restoreMobileSystemUI]);
 
-  useEffect(() => clearSystemUITimers, [clearSystemUITimers]);
+  useEffect(() => {
+    return () => {
+      clearSystemUITimers();
+      stopReadestExampleTts();
+    };
+  }, [clearSystemUITimers]);
 
   useEffect(() => {
+    stopReadestExampleTts();
+    setTtsPlaybackKey(null);
+    setTtsPlaybackState('idle');
+    setTtsErrorMsg('');
     if (!activeLookup) return;
     if (appService?.isMobileApp) {
       clearSystemUITimers();
@@ -344,12 +368,140 @@ export const WordFlowLookupSheet: React.FC = () => {
     try {
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(activeLookup.displayForm || activeLookup.term);
-      utter.lang = 'en-US';
+      utter.lang = ttsAccent;
       window.speechSynthesis.speak(utter);
     } catch {
       // Ignore speech synthesis errors on unsupported WebViews
     }
   };
+
+  const handlePlaySentence = (key: string, targetText: string, contextStableId?: string) => {
+    if (
+      ttsPlaybackKey === key &&
+      (ttsPlaybackState === 'playing' || ttsPlaybackState === 'loading')
+    ) {
+      stopReadestExampleTts();
+      setTtsPlaybackKey(null);
+      setTtsPlaybackState('idle');
+      setTtsErrorMsg('');
+      return;
+    }
+    setTtsPlaybackKey(key);
+    setTtsErrorMsg('');
+    void playReadestExampleTts({
+      text: targetText,
+      contextStableId,
+      settings,
+      accent: ttsAccent,
+      speed: ttsSpeed,
+      onStateChange: (nextState, errMsg) => {
+        setTtsPlaybackState(nextState);
+        if (nextState === 'idle') {
+          setTtsPlaybackKey((cur) => (cur === key ? null : cur));
+          setTtsErrorMsg('');
+        } else if (nextState === 'error') {
+          setTtsErrorMsg(errMsg || '例句语音生成失败');
+        } else {
+          setTtsErrorMsg('');
+        }
+      },
+    });
+  };
+
+  const renderTtsPlayButton = (key: string, targetText: string, contextStableId?: string) => {
+    const active = ttsPlaybackKey === key;
+    const state: ReadestTtsState = active ? ttsPlaybackState : 'idle';
+    return (
+      <button
+        type='button'
+        disabled={state === 'loading'}
+        onClick={(e) => {
+          e.stopPropagation();
+          handlePlaySentence(key, targetText, contextStableId);
+        }}
+        className={`btn btn-ghost btn-xs shrink-0 gap-1 ${
+          state === 'playing'
+            ? 'text-primary bg-primary/10'
+            : state === 'error'
+              ? 'text-error'
+              : 'text-base-content/70'
+        }`}
+        title={
+          state === 'loading'
+            ? '语音生成中…'
+            : state === 'playing'
+              ? '停止朗读'
+              : state === 'error'
+                ? '生成失败，点击重试'
+                : '朗读例句'
+        }
+      >
+        {state === 'loading' ? (
+          <Loader2 size={12} className='animate-spin' />
+        ) : state === 'playing' ? (
+          <Square size={11} />
+        ) : state === 'error' ? (
+          <RotateCw size={12} />
+        ) : (
+          <Volume2 size={13} />
+        )}
+        <span className='text-[11px]'>
+          {state === 'loading'
+            ? '生成中'
+            : state === 'playing'
+              ? '停止'
+              : state === 'error'
+                ? '重试'
+                : '朗读'}
+        </span>
+      </button>
+    );
+  };
+
+  const renderTtsPrefsControls = () => (
+    <div className='flex items-center gap-1'>
+      <div className='bg-base-300/60 inline-flex rounded-md p-0.5'>
+        {(['en-US', 'en-GB'] as const).map((acc) => (
+          <button
+            key={acc}
+            type='button'
+            onClick={(e) => {
+              e.stopPropagation();
+              const next = setReadestTtsPrefs({ accent: acc });
+              setTtsAccent(next.accent);
+            }}
+            className={`rounded px-1.5 py-0.5 text-[10px] font-medium transition ${
+              ttsAccent === acc
+                ? 'bg-base-100 text-primary shadow-xs'
+                : 'text-base-content/60 hover:text-base-content'
+            }`}
+          >
+            {acc === 'en-US' ? '美音' : '英音'}
+          </button>
+        ))}
+      </div>
+      <div className='bg-base-300/60 inline-flex rounded-md p-0.5'>
+        {(['normal', 'slow'] as const).map((spd) => (
+          <button
+            key={spd}
+            type='button'
+            onClick={(e) => {
+              e.stopPropagation();
+              const next = setReadestTtsPrefs({ speed: spd });
+              setTtsSpeed(next.speed);
+            }}
+            className={`rounded px-1.5 py-0.5 text-[10px] font-medium transition ${
+              ttsSpeed === spd
+                ? 'bg-base-100 text-primary shadow-xs'
+                : 'text-base-content/60 hover:text-base-content'
+            }`}
+          >
+            {spd === 'normal' ? '正常' : '慢速'}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
 
   const isHoverPopover = Boolean(activeLookup.trigger === 'hover' && activeLookup.anchorRect);
 
@@ -560,7 +712,13 @@ export const WordFlowLookupSheet: React.FC = () => {
           );
           return (
             <div className='bg-base-200/70 mt-3 rounded-lg p-2.5 text-xs leading-relaxed'>
-              <div className='text-base-content/50 mb-1 text-[11px]'>当前例句</div>
+              <div className='mb-1 flex flex-wrap items-center justify-between gap-1.5'>
+                <span className='text-base-content/50 text-[11px]'>当前例句</span>
+                <div className='flex items-center gap-1.5'>
+                  {renderTtsPrefsControls()}
+                  {renderTtsPlayButton('current', sentence, matchedSaved?.stableId)}
+                </div>
+              </div>
               <div>
                 {sentence}
                 {currentSourceLabel && (
@@ -569,6 +727,9 @@ export const WordFlowLookupSheet: React.FC = () => {
                   </span>
                 )}
               </div>
+              {ttsPlaybackKey === 'current' && ttsErrorMsg && (
+                <div className='text-error mt-1 text-[11px]'>{ttsErrorMsg}</div>
+              )}
               {sentenceTranslation && (
                 <div className='text-base-content/75 mt-1.5 border-t border-base-300/60 pt-1.5'>
                   {sentenceTranslation}
@@ -588,26 +749,36 @@ export const WordFlowLookupSheet: React.FC = () => {
           if (historicalContexts.length === 0) return null;
           return (
             <div className='bg-base-200/50 border-base-300/60 mt-2.5 rounded-lg border p-2.5 text-xs leading-relaxed'>
-              <div className='text-base-content/50 mb-1.5 text-[11px]'>
-                已保存例句 ({historicalContexts.length})
+              <div className='mb-1.5 flex flex-wrap items-center justify-between gap-1.5'>
+                <span className='text-base-content/50 text-[11px]'>
+                  已保存例句 ({historicalContexts.length})
+                </span>
+                {!sentence && renderTtsPrefsControls()}
               </div>
               <div className='max-h-40 space-y-2 overflow-y-auto pr-0.5'>
                 {historicalContexts.map((ctx) => {
                   const ctxTrans = String(ctx.translation || ctx.sentenceTranslation || '').trim();
                   const ctxSourceLabel = formatSourceLabel(ctx.sourceTitle, ctx.sourceUrl);
+                  const ctxKey = `hist:${ctx.stableId}`;
                   return (
                     <div
                       key={ctx.stableId}
                       className='border-base-300/50 border-t pt-2 first:border-t-0 first:pt-0'
                     >
-                      <div>
-                        {ctx.sentence}
-                        {ctxSourceLabel && (
-                          <span className='text-base-content/50 ml-1.5 text-[11px]'>
-                            — {ctxSourceLabel}
-                          </span>
-                        )}
+                      <div className='flex items-start justify-between gap-2'>
+                        <div className='min-w-0 flex-1'>
+                          {ctx.sentence}
+                          {ctxSourceLabel && (
+                            <span className='text-base-content/50 ml-1.5 text-[11px]'>
+                              — {ctxSourceLabel}
+                            </span>
+                          )}
+                        </div>
+                        {renderTtsPlayButton(ctxKey, ctx.sentence, ctx.stableId)}
                       </div>
+                      {ttsPlaybackKey === ctxKey && ttsErrorMsg && (
+                        <div className='text-error mt-1 text-[11px]'>{ttsErrorMsg}</div>
+                      )}
                       {ctxTrans && (
                         <div className='text-base-content/75 mt-1 text-[11px]'>{ctxTrans}</div>
                       )}
