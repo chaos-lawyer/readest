@@ -1,5 +1,6 @@
 import { isTauriAppPlatform } from '@/services/environment';
 import { resolveCanonicalLemma } from './lemmatizer';
+import type { ReadingCoverRequest } from './readingCovers';
 import { exportBackupV5, importBackupV5 } from './storage';
 import {
   DEFAULT_WORDFLOW_COLORS,
@@ -350,10 +351,54 @@ export async function syncWithServer(config: SyncServerConfig): Promise<{
     });
 
   const contextIds = new Set(pushContexts.map((context) => context.stableId));
+  const { useLibraryStore } = await import('@/store/libraryStore');
+  const { library, libraryLoaded } = useLibraryStore.getState();
+  const readingBooks = libraryLoaded
+    ? library.flatMap((book) => {
+        if (['ABS', 'OPDSAUDIO', 'BOOKORBIT'].includes(book.format)) return [];
+        const [page, total] = book.progress ?? [];
+        const hasProgress = page !== undefined && total !== undefined && page > 0 && total > 0;
+        const deletedAt = toNonNegInt(book.deletedAt);
+        const hidden =
+          deletedAt > 0 || book.readingStatus === 'unread' || book.readingStatus === 'abandoned';
+        if (hidden && !deletedAt && !book.readingStatusUpdatedAt && !hasProgress) return [];
+        if (!hidden && !hasProgress && !book.readingStatus) return [];
+
+        const status = hidden
+          ? 'hidden'
+          : book.readingStatus === 'finished'
+            ? 'finished'
+            : 'reading';
+        const updatedAt = toNonNegInt(book.updatedAt);
+        const statusUpdatedAt = Math.max(
+          deletedAt,
+          toNonNegInt(book.readingStatusUpdatedAt, book.readingStatus ? updatedAt : 0),
+        );
+        let percent = 0;
+        if (status === 'finished') percent = 100;
+        else if (status === 'reading' && hasProgress) {
+          percent = Math.min(99, Math.round((page / total) * 100));
+        }
+        return [
+          {
+            bookId: book.hash,
+            title: hidden ? '' : book.title.slice(0, 300),
+            status,
+            percent,
+            updatedAt: Math.max(updatedAt, statusUpdatedAt),
+            statusUpdatedAt,
+            ...(!hidden && (book.coverHash || (book.coverHash === null && book.coverUpdatedAt))
+              ? { coverHash: book.coverHash, coverUpdatedAt: toNonNegInt(book.coverUpdatedAt) }
+              : {}),
+          },
+        ];
+      })
+    : [];
   const pushPayload = {
     clientId: 'readest',
     entries: pushEntries,
     sources: pushSources,
+    ...(readingBooks.length ? { readingBooks } : {}),
     contexts: [
       ...pushContexts,
       ...localBackup.deletedTombstones
@@ -391,6 +436,7 @@ export async function syncWithServer(config: SyncServerConfig): Promise<{
   const pushData = (await pushRes.json()) as {
     serverSeq?: number;
     accepted?: { entries?: number };
+    readingCoverUploads?: ReadingCoverRequest[];
   };
 
   let cursor = loadCursor();
@@ -513,9 +559,31 @@ export async function syncWithServer(config: SyncServerConfig): Promise<{
   }
 
   saveCursor(cursor);
+  const requestedCovers = pushData.readingCoverUploads;
+  const coverSync = requestedCovers?.length
+    ? import('./readingCovers')
+        .then(({ uploadRequestedReadingCovers }) =>
+          uploadRequestedReadingCovers(
+            requestedCovers,
+            library,
+            async ({ bookId, coverHash }, dataBase64) =>
+              fetchWithTimeout(
+                `${baseUrl}/v1/study/reading/books/${encodeURIComponent(bookId)}/cover`,
+                {
+                  method: 'PUT',
+                  headers: { ...headers, 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ coverHash, dataBase64 }),
+                },
+                5000,
+              ),
+          ),
+        )
+        .catch(() => undefined)
+    : Promise.resolve();
   const [colorResult, vocabConfig] = await Promise.all([
     fetchServerColors(config),
     fetchServerVocabConfig(config),
+    coverSync,
   ]);
   return {
     syncedAt: new Date().toISOString(),
