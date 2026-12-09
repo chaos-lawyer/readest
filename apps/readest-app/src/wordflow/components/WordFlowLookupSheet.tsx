@@ -10,7 +10,7 @@ import { setSystemUIVisibility } from '@/utils/bridge';
 import { eventDispatcher } from '@/utils/event';
 import { lookupDictionary, normalizeDefinitionItems } from '../dictionary';
 import { cancelHoverLookupClose, scheduleHoverLookupClose } from '../highlighter';
-import { findMatchingEntry, getContextsForEntry } from '../storage';
+import { findMatchingEntry, getContextsForEntry, getEntryByTerm } from '../storage';
 import { useWordFlowStore } from '../store';
 import {
   getReadestTtsPrefs,
@@ -221,6 +221,10 @@ export const WordFlowLookupSheet: React.FC = () => {
       });
       await applyMatchedEntry(initialMatch);
       if (cancelled) return;
+      if (initialMatch.entry?.status === WF_STATUS.IGNORED) {
+        setLoading(false);
+        return;
+      }
 
       const result = await lookupDictionary(activeLookup.term, settings);
       if (cancelled) return;
@@ -246,7 +250,12 @@ export const WordFlowLookupSheet: React.FC = () => {
   useEffect(() => {
     if (!entry || editing) return;
     let cancelled = false;
-    void getContextsForEntry(entry.stableId).then((contexts) => {
+    void (async () => {
+      const latest = await getEntryByTerm(entry.normalizedTerm);
+      if (cancelled) return;
+      if (latest && latest.status !== entry.status) setEntry(latest);
+      const contexts =
+        latest?.status === WF_STATUS.IGNORED ? [] : await getContextsForEntry(entry.stableId);
       if (cancelled) return;
       setSavedContexts(contexts);
       if (sentence.trim()) {
@@ -254,7 +263,7 @@ export const WordFlowLookupSheet: React.FC = () => {
         const trans = String(matched?.translation || matched?.sentenceTranslation || '').trim();
         setSentenceTranslation(trans);
       }
-    });
+    })();
     return () => {
       cancelled = true;
     };
@@ -265,19 +274,28 @@ export const WordFlowLookupSheet: React.FC = () => {
       if (!activeLookup || saving) return;
       setSaving(true);
       try {
+        const ignored = targetStatus === WF_STATUS.IGNORED;
+        if (ignored) {
+          stopReadestExampleTts();
+          window.speechSynthesis?.cancel();
+        }
         const updated = await saveWord({
           term: activeLookup.term,
           displayForm: activeLookup.displayForm,
           status: targetStatus,
           customDefinition: customDef,
           dictionary: dictResult,
-          sentence,
+          sentence: ignored ? undefined : sentence,
           bookTitle: activeLookup.bookTitle,
           bookKey: activeLookup.bookKey,
           saveAsExactForm: Boolean(options?.saveAsExactForm),
           dictLemmaHint: dictResult?.lemma || '',
         });
         setEntry(updated);
+        if (ignored) {
+          setSavedContexts([]);
+          setSentenceTranslation('');
+        }
         setMatchMeta({
           entry: updated,
           matchType: updated.normalizedTerm === activeLookup.term ? 'exact' : 'lemma',
@@ -351,6 +369,7 @@ export const WordFlowLookupSheet: React.FC = () => {
   if (!activeLookup) return null;
 
   const currentStatus: WordFlowStatus = entry?.status ?? WF_STATUS.UNSAVED_NEW;
+  const ignored = currentStatus === WF_STATUS.IGNORED;
   const translation = dictResult?.translation || entry?.translation || '';
   const rawDefinitions = dictResult?.definitions?.length
     ? dictResult.definitions
@@ -364,6 +383,7 @@ export const WordFlowLookupSheet: React.FC = () => {
     '';
 
   const handleSpeak = () => {
+    if (ignored) return;
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     try {
       window.speechSynthesis.cancel();
@@ -376,6 +396,7 @@ export const WordFlowLookupSheet: React.FC = () => {
   };
 
   const handlePlaySentence = (key: string, targetText: string, contextStableId?: string) => {
+    if (ignored) return;
     if (
       ttsPlaybackKey === key &&
       (ttsPlaybackState === 'playing' || ttsPlaybackState === 'loading')
@@ -554,14 +575,16 @@ export const WordFlowLookupSheet: React.FC = () => {
         <div className='min-w-0 flex-1'>
           <div className='flex items-center gap-2'>
             <h3 className='truncate text-lg font-bold'>{activeLookup.displayForm}</h3>
-            <button
-              type='button'
-              className='btn btn-ghost btn-xs btn-circle'
-              onClick={handleSpeak}
-              title='朗读'
-            >
-              <Volume2 size={15} />
-            </button>
+            {!ignored && (
+              <button
+                type='button'
+                className='btn btn-ghost btn-xs btn-circle'
+                onClick={handleSpeak}
+                title='朗读'
+              >
+                <Volume2 size={15} />
+              </button>
+            )}
             <span className='badge badge-sm badge-outline'>{WF_STATUS_LABELS[currentStatus]}</span>
           </div>
           {matchMeta &&
@@ -702,7 +725,8 @@ export const WordFlowLookupSheet: React.FC = () => {
       </div>
 
       {/* Context sentence */}
-      {!editing &&
+      {!ignored &&
+        !editing &&
         sentence &&
         (() => {
           const matchedSaved = savedContexts.find((c) => c.sentence.trim() === sentence.trim());
@@ -740,7 +764,8 @@ export const WordFlowLookupSheet: React.FC = () => {
         })()}
 
       {/* Previously saved historical contexts */}
-      {!editing &&
+      {!ignored &&
+        !editing &&
         (() => {
           const normalizedCurrent = sentence.trim();
           const historicalContexts = savedContexts.filter(
@@ -803,16 +828,18 @@ export const WordFlowLookupSheet: React.FC = () => {
               className='textarea textarea-bordered textarea-sm w-full'
             />
           </div>
-          <div>
-            <label className='mb-1 block text-xs font-medium'>例句</label>
-            <textarea
-              rows={3}
-              value={sentence}
-              onChange={(e) => setSentence(e.target.value)}
-              placeholder='当前书本例句...'
-              className='textarea textarea-bordered textarea-sm w-full'
-            />
-          </div>
+          {!ignored && (
+            <div>
+              <label className='mb-1 block text-xs font-medium'>例句</label>
+              <textarea
+                rows={3}
+                value={sentence}
+                onChange={(e) => setSentence(e.target.value)}
+                placeholder='当前书本例句...'
+                className='textarea textarea-bordered textarea-sm w-full'
+              />
+            </div>
+          )}
           <div className='flex justify-end gap-2'>
             <button
               type='button'

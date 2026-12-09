@@ -349,11 +349,22 @@ export async function syncWithServer(config: SyncServerConfig): Promise<{
       };
     });
 
+  const contextIds = new Set(pushContexts.map((context) => context.stableId));
   const pushPayload = {
     clientId: 'readest',
     entries: pushEntries,
     sources: pushSources,
-    contexts: pushContexts,
+    contexts: [
+      ...pushContexts,
+      ...localBackup.deletedTombstones
+        .filter((t) => t.entityType === 'context' && t.entryStableId && !contextIds.has(t.stableId))
+        .map((t) => ({
+          stableId: t.stableId,
+          entryStableId: t.entryStableId,
+          updatedAt: t.deletedAt,
+          deletedAt: t.deletedAt,
+        })),
+    ],
   };
 
   const pushRes = await fetchWithTimeout(`${baseUrl}/v1/sync/push`, {

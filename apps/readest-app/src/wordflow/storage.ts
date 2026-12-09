@@ -17,7 +17,7 @@ import {
 } from './types';
 
 const DB_NAME = 'wordflow-readest-db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const SETTINGS_KEY = 'wordflow_readest_settings_v1';
 const CACHE_TTL_MS = 14 * 24 * 3600 * 1000;
 const MAX_BACKUP_BYTES = 20 * 1024 * 1024;
@@ -44,7 +44,7 @@ function openDb(): Promise<IDBDatabase> {
       return;
     }
     const request = indexedDB.open(DB_NAME, DB_VERSION);
-    request.onupgradeneeded = () => {
+    request.onupgradeneeded = (event) => {
       const db = request.result;
       if (!db.objectStoreNames.contains('entries')) {
         const store = db.createObjectStore('entries', { keyPath: 'stableId' });
@@ -71,6 +71,17 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains('dictCache')) {
         db.createObjectStore('dictCache', { keyPath: 'key' });
+      }
+      const tx = request.transaction!;
+      const entries = tx.objectStore('entries');
+      entries.createIndex('status', 'status');
+      if (event.oldVersion > 0) {
+        void (async () => {
+          const ignored = (await reqToPromise(
+            entries.index('status').getAll(WF_STATUS.IGNORED),
+          )) as WordFlowEntry[];
+          for (const entry of ignored) await clearIgnoredExamples(tx, entry);
+        })().catch(() => tx.abort());
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -100,6 +111,28 @@ function recordTime(record?: {
   lastSeenAt?: unknown;
 }): number {
   return Number(record?.updatedAt || record?.createdAt || record?.lastSeenAt || 0);
+}
+
+async function clearIgnoredExamples(tx: IDBTransaction, entry: WordFlowEntry): Promise<void> {
+  const contexts = tx.objectStore('contexts');
+  const examples = (await reqToPromise(
+    contexts.index('entryStableId').getAll(entry.stableId),
+  )) as WordFlowContext[];
+  const tombstones = tx.objectStore('tombstones');
+  const now = Date.now();
+  for (const example of examples) {
+    tombstones.put({
+      stableId: example.stableId,
+      entryStableId: entry.stableId,
+      entityType: 'context',
+      deletedAt: Math.max(now, recordTime(example)),
+    } satisfies WordFlowTombstone);
+    contexts.delete(example.stableId);
+  }
+  if (entry.ankiExampleStableId) {
+    entry.ankiExampleStableId = '';
+    tx.objectStore('entries').put(entry);
+  }
 }
 
 export function loadWordFlowSettings(): WordFlowSettings {
@@ -474,7 +507,9 @@ export async function saveWordEntry(input: SaveWordInput): Promise<SaveWordResul
   let contextNeedsTranslation = false;
 
   const trimmedSentence = (input.sentence || '').trim();
-  if (trimmedSentence) {
+  if (mergedEntry.status === WF_STATUS.IGNORED) {
+    await clearIgnoredExamples(tx, mergedEntry);
+  } else if (trimmedSentence) {
     let sourceStableId: string | null = null;
     if (input.bookKey || input.bookTitle) {
       const sourceKey = `readest:${input.bookKey || stringHash(input.bookTitle)}`;
@@ -573,10 +608,17 @@ export async function updateContextTranslation(
   const trimmed = translation.trim();
   if (!contextStableId || !trimmed) return null;
   const db = await openDb();
-  const tx = db.transaction('contexts', 'readwrite');
+  const tx = db.transaction(['entries', 'contexts'], 'readwrite');
   const store = tx.objectStore('contexts');
   const existing = (await reqToPromise(store.get(contextStableId))) as WordFlowContext | undefined;
   if (!existing || existing.sentence.trim() !== expectedSentence.trim()) {
+    await txDone(tx);
+    return null;
+  }
+  const parent = (await reqToPromise(tx.objectStore('entries').get(existing.entryStableId))) as
+    | WordFlowEntry
+    | undefined;
+  if (!parent || parent.status === WF_STATUS.IGNORED) {
     await txDone(tx);
     return null;
   }
@@ -658,21 +700,21 @@ export async function importBackupV5(input: string | WordFlowBackupV5): Promise<
   const passthroughStore = tx.objectStore('passthrough');
 
   const existingTombstones = (await reqToPromise(tombstoneStore.getAll())) as WordFlowTombstone[];
-  const tombstonesMap = new Map<string, number>();
-  for (const t of existingTombstones) {
-    if (t.stableId) tombstonesMap.set(t.stableId, t.deletedAt || 0);
-  }
+  const tombstonesMap = new Map(existingTombstones.map((t) => [t.stableId, t]));
 
   let tombstoneCount = 0;
   for (const t of parsed.deletedTombstones || []) {
     if (!t?.stableId) continue;
-    const mergedAt = Math.max(tombstonesMap.get(t.stableId) || 0, Number(t.deletedAt) || 0);
-    tombstonesMap.set(t.stableId, mergedAt);
-    tombstoneStore.put({
+    const previous = tombstonesMap.get(t.stableId);
+    const mergedAt = Math.max(previous?.deletedAt || 0, Number(t.deletedAt) || 0);
+    const merged: WordFlowTombstone = {
       stableId: t.stableId,
       entityType: t.entityType || 'unknown',
+      entryStableId: previous?.entryStableId || t.entryStableId,
       deletedAt: mergedAt,
-    });
+    };
+    tombstonesMap.set(t.stableId, merged);
+    tombstoneStore.put(merged);
     tombstoneCount += 1;
 
     const localEntry = (await reqToPromise(entryStore.get(t.stableId))) as
@@ -701,15 +743,17 @@ export async function importBackupV5(input: string | WordFlowBackupV5): Promise<
 
   const termToStableId = new Map<string, string>();
   const existingAllEntries = (await reqToPromise(entryStore.getAll())) as WordFlowEntry[];
+  const ignoredIds = new Set<string>();
   for (const row of existingAllEntries) {
     termToStableId.set(row.normalizedTerm, row.stableId);
+    if (row.status === WF_STATUS.IGNORED) ignoredIds.add(row.stableId);
   }
 
   const importedIdRemap = new Map<string, string>();
   let entryCount = 0;
   for (const entry of parsed.entries) {
     if (!entry?.stableId) continue;
-    const deletedAt = tombstonesMap.get(entry.stableId);
+    const deletedAt = tombstonesMap.get(entry.stableId)?.deletedAt;
     if (deletedAt && recordTime(entry) <= deletedAt) continue;
     const normalizedTerm = normalizeTerm(entry.normalizedTerm);
     if (!normalizedTerm) continue;
@@ -741,7 +785,7 @@ export async function importBackupV5(input: string | WordFlowBackupV5): Promise<
             ...new Set(entry.forms.map(normalizeTerm).filter((f) => f && f !== normalizedTerm)),
           ].slice(0, MAX_STORED_FORMS)
         : existing?.forms || [];
-      entryStore.put({
+      const mergedEntry: WordFlowEntry = {
         ...existing,
         ...entry,
         stableId: targetStableId,
@@ -754,7 +798,14 @@ export async function importBackupV5(input: string | WordFlowBackupV5): Promise<
         language: 'en',
         status: validStatus,
         isPhrase,
-      });
+      };
+      entryStore.put(mergedEntry);
+      if (validStatus === WF_STATUS.IGNORED) {
+        ignoredIds.add(targetStableId);
+        await clearIgnoredExamples(tx, mergedEntry);
+      } else {
+        ignoredIds.delete(targetStableId);
+      }
     }
     entryCount += 1;
   }
@@ -762,9 +813,12 @@ export async function importBackupV5(input: string | WordFlowBackupV5): Promise<
   let contextCount = 0;
   for (const ctx of parsed.contexts) {
     if (!ctx?.stableId || !ctx.sentence?.trim()) continue;
-    const deletedAt = tombstonesMap.get(ctx.stableId);
+    const deletedAt = (
+      (await reqToPromise(tombstoneStore.get(ctx.stableId))) as WordFlowTombstone | undefined
+    )?.deletedAt;
     if (deletedAt && recordTime(ctx) <= deletedAt) continue;
     const mappedEntryId = importedIdRemap.get(ctx.entryStableId) || ctx.entryStableId;
+    if (ignoredIds.has(mappedEntryId)) continue;
     const existing = (await reqToPromise(contextStore.get(ctx.stableId))) as
       | WordFlowContext
       | undefined;

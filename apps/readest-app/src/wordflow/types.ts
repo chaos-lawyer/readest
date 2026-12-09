@@ -86,6 +86,7 @@ export interface WordFlowSource {
 
 export interface WordFlowTombstone {
   stableId: string;
+  entryStableId?: string;
   entityType: string;
   deletedAt: number;
 }

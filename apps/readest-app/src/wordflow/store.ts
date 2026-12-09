@@ -288,6 +288,7 @@ export const useWordFlowStore = create<WordFlowState>((set, get) => ({
 
     const currentSettings = get().settings;
     if (
+      saved.status !== WF_STATUS.IGNORED &&
       contextNeedsTranslation &&
       savedContext &&
       savedContext.sentence.trim() &&
