@@ -394,6 +394,23 @@ export async function syncWithServer(config: SyncServerConfig): Promise<{
         ];
       })
     : [];
+  const legacyCoverIds = new Set(
+    readingBooks
+      .filter((book) => book.status !== 'hidden' && book.coverHash === undefined)
+      .map((book) => book.bookId),
+  );
+  if (legacyCoverIds.size) {
+    const { discoverLegacyReadingCovers } = await import('./readingCovers');
+    const hashes = await discoverLegacyReadingCovers(library, legacyCoverIds);
+    for (const book of readingBooks) {
+      const hash = hashes.get(book.bookId);
+      if (hash) {
+        book.coverHash = hash;
+        // Preserve the precedence of any version reported by a newer client.
+        book.coverUpdatedAt = 0;
+      }
+    }
+  }
   const pushPayload = {
     clientId: 'readest',
     entries: pushEntries,
@@ -559,7 +576,10 @@ export async function syncWithServer(config: SyncServerConfig): Promise<{
   }
 
   saveCursor(cursor);
-  const requestedCovers = pushData.readingCoverUploads;
+  const advertisedCovers = new Map(readingBooks.map((book) => [book.bookId, book.coverHash]));
+  const requestedCovers = pushData.readingCoverUploads?.filter(
+    ({ bookId, coverHash }) => coverHash && advertisedCovers.get(bookId) === coverHash,
+  );
   const coverSync = requestedCovers?.length
     ? import('./readingCovers')
         .then(({ uploadRequestedReadingCovers }) =>

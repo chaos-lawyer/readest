@@ -3,15 +3,24 @@ import { useLibraryStore } from '@/store/libraryStore';
 import type { Book } from '@/types/book';
 import { syncWithServer } from '@/wordflow/syncServer';
 
+const fingerprint = '578139c9e6ed4f0f1f8ccb178af393f7';
 const coverFile = vi.hoisted(() => vi.fn());
 vi.mock('@/services/environment', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/services/environment')>()),
-  getInitializedAppService: () => ({ exists: async () => true, readFile: coverFile }),
+  getInitializedAppService: () => ({
+    exists: async () => true,
+    readFile: coverFile,
+    computeCoverHash: async () => fingerprint,
+  }),
 }));
 
-it('uploads the thumbnail requested by Sync and reuses the cached version next time', async () => {
+it.each([
+  true,
+  false,
+])('syncs the cover when the book already has a fingerprint: %s', async (hasHash) => {
   const cover =
     'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAGCAIAAABrW6giAAAAE0lEQVR4nGNkYPjPAANMcBaZHABM1wELBoB5tQAAAABJRU5ErkJggg==';
+  coverFile.mockClear();
   coverFile.mockResolvedValue(Uint8Array.from(atob(cover), (char) => char.charCodeAt(0)).buffer);
   const book: Book = {
     hash: 'book-one',
@@ -21,8 +30,8 @@ it('uploads the thumbnail requested by Sync and reuses the cached version next t
     createdAt: 10,
     updatedAt: 40,
     progress: [62, 100],
-    coverHash: '578139c9e6ed4f0f1f8ccb178af393f7',
-    coverUpdatedAt: 25,
+    coverHash: hasHash ? fingerprint : undefined,
+    coverUpdatedAt: hasHash ? 25 : undefined,
   };
   useLibraryStore.getState().setLibrary([book]);
 
@@ -33,7 +42,7 @@ it('uploads the thumbnail requested by Sync and reuses the cached version next t
       pushes.push(JSON.parse(String(init?.body)));
       const readingCoverUploads = puts.length
         ? []
-        : [{ bookId: book.hash, coverHash: book.coverHash }];
+        : [{ bookId: book.hash, coverHash: fingerprint }];
       return Response.json({ serverSeq: 0, readingCoverUploads });
     }
     if (String(url).includes('/v1/sync/pull?')) return Response.json({ hasMore: false });
@@ -48,7 +57,7 @@ it('uploads the thumbnail requested by Sync and reuses the cached version next t
     await syncWithServer(config);
     expect(pushes[0]).toMatchObject({
       readingBooks: [
-        { bookId: 'book-one', coverHash: '578139c9e6ed4f0f1f8ccb178af393f7', coverUpdatedAt: 25 },
+        { bookId: 'book-one', coverHash: fingerprint, coverUpdatedAt: hasHash ? 25 : 0 },
       ],
     });
     expect(puts).toEqual([

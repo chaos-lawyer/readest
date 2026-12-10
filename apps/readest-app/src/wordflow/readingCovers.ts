@@ -9,6 +9,30 @@ export interface ReadingCoverRequest {
   coverHash: string;
 }
 
+const legacyCoverHashes = new WeakMap<Book, string>();
+
+export async function discoverLegacyReadingCovers(
+  books: Book[],
+  ids: Set<string>,
+): Promise<Map<string, string>> {
+  const hashes = new Map<string, string>();
+  const appService = getInitializedAppService();
+  if (!appService) return hashes;
+  for (const book of books) {
+    if (!ids.has(book.hash)) continue;
+    try {
+      const hash = legacyCoverHashes.get(book) ?? (await appService.computeCoverHash(book));
+      if (hash) {
+        legacyCoverHashes.set(book, hash);
+        hashes.set(book.hash, hash);
+      }
+    } catch {
+      // A local cover may be unavailable on this device.
+    }
+  }
+  return hashes;
+}
+
 export async function uploadRequestedReadingCovers(
   requests: ReadingCoverRequest[],
   books: Book[],
@@ -20,7 +44,7 @@ export async function uploadRequestedReadingCovers(
   const uploads = [];
   for (const request of requests) {
     const book = byId.get(request.bookId);
-    if (!book || book.deletedAt || book.coverHash !== request.coverHash) continue;
+    if (!book || book.deletedAt) continue;
     try {
       const path = getCoverFilename(book);
       if (!(await appService.exists(path, 'Books'))) continue;
