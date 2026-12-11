@@ -42,7 +42,7 @@ const STATUS_BUTTONS: Array<{
   { status: WF_STATUS.RECOGNIZED, keyHint: '2', colorKey: 'recognized' },
   { status: WF_STATUS.FAMILIAR, keyHint: '3', colorKey: 'familiar' },
   { status: WF_STATUS.KNOWN, keyHint: '4', colorKey: 'known' },
-  { status: WF_STATUS.IGNORED, keyHint: '' },
+  { status: WF_STATUS.IGNORED, keyHint: 'Space' },
 ];
 
 function parseRgbFromCss(color: string | undefined): { r: number; g: number; b: number } | null {
@@ -336,35 +336,74 @@ export const WordFlowLookupSheet: React.FC = () => {
     };
   }, [activeLookup, editing, handleCloseLookup, restoreMobileSystemUI]);
 
-  // Desktop keyboard shortcuts: 1-4 for status, Escape to close
+  // Desktop keyboard shortcuts: 1-4 for status, Space for ignore, Escape to close.
+  // Intercept both window keydown (capture) and book iframe keydown so Space never turns pages.
   useEffect(() => {
     if (!activeLookup) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') {
-        if (e.key === 'Escape') setEditing(false);
-        return;
+    const handleLookupKey = (e: KeyboardEvent): boolean => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setEditing(false);
+          return true;
+        }
+        return false;
       }
+      if (e.metaKey || e.ctrlKey || e.altKey) return false;
+
       if (e.key === 'Escape') {
         e.preventDefault();
-        closeLookup();
-      } else if (e.key === '1') {
-        e.preventDefault();
-        void handleSave(WF_STATUS.LEARNING);
-      } else if (e.key === '2') {
-        e.preventDefault();
-        void handleSave(WF_STATUS.RECOGNIZED);
-      } else if (e.key === '3') {
-        e.preventDefault();
-        void handleSave(WF_STATUS.FAMILIAR);
-      } else if (e.key === '4') {
-        e.preventDefault();
-        void handleSave(WF_STATUS.KNOWN);
+        e.stopImmediatePropagation();
+        handleCloseLookup();
+        return true;
       }
+      if (e.key === ' ' || e.code === 'Space') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        void handleSave(WF_STATUS.IGNORED);
+        return true;
+      }
+
+      let status: WordFlowStatus | null = null;
+      if (e.key === '1' || e.code === 'Digit1' || e.code === 'Numpad1') {
+        status = WF_STATUS.LEARNING;
+      } else if (e.key === '2' || e.code === 'Digit2' || e.code === 'Numpad2') {
+        status = WF_STATUS.RECOGNIZED;
+      } else if (e.key === '3' || e.code === 'Digit3' || e.code === 'Numpad3') {
+        status = WF_STATUS.FAMILIAR;
+      } else if (e.key === '4' || e.code === 'Digit4' || e.code === 'Numpad4') {
+        status = WF_STATUS.KNOWN;
+      }
+      if (status !== null) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        void handleSave(status);
+        return true;
+      }
+      return false;
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeLookup, closeLookup, handleSave]);
+
+    const onWindowKeyDown = (e: KeyboardEvent) => {
+      handleLookupKey(e);
+    };
+    const onIframeKeyDown = (customEvent: CustomEvent): boolean => {
+      const detail = customEvent.detail as { event?: KeyboardEvent } | undefined;
+      if (!detail?.event) return false;
+      return handleLookupKey(detail.event);
+    };
+
+    window.addEventListener('keydown', onWindowKeyDown, true);
+    eventDispatcher.onSync('iframe-page-turn-keydown', onIframeKeyDown);
+    eventDispatcher.onSync('iframe-shortcut-keydown', onIframeKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onWindowKeyDown, true);
+      eventDispatcher.offSync('iframe-page-turn-keydown', onIframeKeyDown);
+      eventDispatcher.offSync('iframe-shortcut-keydown', onIframeKeyDown);
+    };
+  }, [activeLookup, handleCloseLookup, handleSave]);
 
   if (!activeLookup) return null;
 
