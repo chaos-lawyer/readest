@@ -3,6 +3,7 @@
 import { Check, Loader2, Pencil, Pin, RotateCw, Square, Volume2, X } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import './WordFlowLookupSheet.css';
+import { WordFlowSenseEditor } from './WordFlowSenseEditor';
 import { useEnv } from '@/context/EnvContext';
 import { useReaderStore } from '@/store/readerStore';
 import { useSettingsStore } from '@/store/settingsStore';
@@ -817,6 +818,16 @@ export const WordFlowLookupSheet: React.FC = () => {
               </div>
             );
           })()}
+
+        {!ignored && !editing && entry && (
+          <WordFlowSenseEditor
+            key={entry.stableId}
+            settings={settings}
+            entryId={entry.stableId}
+            contexts={savedContexts}
+            currentSentence={sentence}
+          />
+        )}
 
         {/* Inline Editor */}
         {editing && (

@@ -96,6 +96,29 @@ async function fetchWithTimeout(
   }
 }
 
+export async function saveAnkiSense(
+  config: SyncServerConfig,
+  entryId: string,
+  contextId: string,
+  meaning: string,
+): Promise<void> {
+  const baseUrl = normalizeSyncServerUrl(config.url);
+  const path = `/v1/vocab/entries/${encodeURIComponent(entryId)}/anki-senses/${encodeURIComponent(contextId)}`;
+  const response = await fetchWithTimeout(baseUrl + path, {
+    method: 'PUT',
+    headers: { ...buildSyncServerHeaders(config), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ meaning }),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (response.ok && result.ok === true) return;
+  throw new Error(
+    result.detail?.message ||
+      (response.status === 404
+        ? '请更新 WordFlow Sync 服务后重试'
+        : `保存义项卡失败（HTTP ${response.status}）`),
+  );
+}
+
 function loadCursor(): number {
   if (typeof window === 'undefined') return 0;
   const raw = window.localStorage.getItem(CURSOR_STORAGE_KEY);
