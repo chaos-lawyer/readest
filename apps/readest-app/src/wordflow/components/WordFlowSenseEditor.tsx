@@ -1,7 +1,10 @@
-import { useState } from 'react';
-import { getContextsForEntry, getEntryByTerm } from '../storage';
-import { useWordFlowStore } from '../store';
-import { type AnkiAllocation, extractSyncServerConfig, requestAnkiAllocation } from '../syncServer';
+import { useRef, useState } from 'react';
+import {
+  type AnkiAllocation,
+  captureAnkiExample,
+  extractSyncServerConfig,
+  requestAnkiAllocation,
+} from '../syncServer';
 import type { WordFlowContext, WordFlowEntry, WordFlowSettings } from '../types';
 
 export const WordFlowSenseEditor = ({
@@ -17,7 +20,7 @@ export const WordFlowSenseEditor = ({
   currentSentence: string;
   onSaveCurrent: () => Promise<void>;
 }) => {
-  const syncServerNow = useWordFlowStore((state) => state.syncServerNow);
+  const canonicalIds = useRef(new Map<string, string>());
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [allocation, setAllocation] = useState<AnkiAllocation>();
@@ -42,7 +45,7 @@ export const WordFlowSenseEditor = ({
 
   const showAllocation = (next?: AnkiAllocation, contextId = selected) => {
     setAllocation(next);
-    setTarget(next?.assignments[contextId] || 'new');
+    setTarget(next?.assignments[canonicalIds.current.get(contextId) || contextId] || 'new');
   };
 
   const load = async () => {
@@ -50,7 +53,7 @@ export const WordFlowSenseEditor = ({
     setBusy(true);
     setNotice('加载义项…');
     try {
-      const result = await requestAnkiAllocation(extractSyncServerConfig(settings), entry.stableId);
+      const result = await requestAnkiAllocation(extractSyncServerConfig(settings), entry);
       showAllocation(result.allocation);
       setNotice(
         result.allocation || result.code === 'entry_not_synced' ? '' : result.message || '',
@@ -78,26 +81,14 @@ export const WordFlowSenseEditor = ({
         meaning: target === 'new' ? meaning : undefined,
         revision: allocation?.revision,
       };
-      let result = await requestAnkiAllocation(config, entry.stableId, body);
+      let result = await requestAnkiAllocation(config, entry, body);
       if (result.code === 'entry_not_synced' || result.code === 'example_not_synced') {
-        await syncServerNow({ silent: true });
-        const refreshed = await getEntryByTerm(entry.normalizedTerm);
-        if (refreshed) {
-          const saved = (await getContextsForEntry(refreshed.stableId)).find(
-            (example) => example.sentence === context.sentence,
-          );
-          if (saved) {
-            result = await requestAnkiAllocation(config, refreshed.stableId, {
-              ...body,
-              contextStableIds: [saved.stableId],
-            });
-            setSelectedId(saved.stableId);
-          }
-        }
+        result = await captureAnkiExample(config, entry, context, body);
+        if (result.contextStableId) canonicalIds.current.set(selected, result.contextStableId);
       }
       if (!result.allocation) {
         if (result.code === 'assignment_changed') {
-          const latest = await requestAnkiAllocation(config, entry.stableId);
+          const latest = await requestAnkiAllocation(config, entry);
           showAllocation(latest.allocation);
         }
         setNotice(result.message || '例句分配失败');
@@ -159,7 +150,8 @@ export const WordFlowSenseEditor = ({
               value={selected}
               onChange={(event) => {
                 setSelectedId(event.target.value);
-                setTarget(allocation?.assignments[event.target.value] || 'new');
+                const id = canonicalIds.current.get(event.target.value) || event.target.value;
+                setTarget(allocation?.assignments[id] || 'new');
               }}
               required
             >
@@ -198,9 +190,11 @@ export const WordFlowSenseEditor = ({
               />
             </label>
           )}
-          {!!target && unassigned.length === 1 && unassigned[0] === selected && (
-            <p className='text-xs'>最后一条未分配例句移走后，普通 Anki 卡及其复习历史会删除。</p>
-          )}
+          {!!target &&
+            unassigned.length === 1 &&
+            unassigned[0] === (canonicalIds.current.get(selected) || selected) && (
+              <p className='text-xs'>最后一条未分配例句移走后，普通 Anki 卡及其复习历史会删除。</p>
+            )}
           <button
             type='submit'
             className='btn btn-sm btn-contrast justify-self-start'

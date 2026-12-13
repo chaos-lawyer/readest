@@ -306,6 +306,12 @@ export async function findMatchingEntry(
   };
 }
 
+export async function getContextSource(stableId: string): Promise<WordFlowSource | undefined> {
+  const db = await openDb();
+  const store = db.transaction('sources', 'readonly').objectStore('sources');
+  return reqToPromise(store.get(stableId)) as Promise<WordFlowSource | undefined>;
+}
+
 export async function getContextsForEntry(entryStableId: string): Promise<WordFlowContext[]> {
   const db = await openDb();
   const tx = db.transaction(['contexts', 'sources'], 'readonly');

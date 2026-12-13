@@ -1,13 +1,15 @@
 import { isTauriAppPlatform } from '@/services/environment';
 import { resolveCanonicalLemma } from './lemmatizer';
 import type { ReadingCoverRequest } from './readingCovers';
-import { exportBackupV5, importBackupV5 } from './storage';
+import { exportBackupV5, getContextSource, importBackupV5 } from './storage';
 import {
   DEFAULT_WORDFLOW_COLORS,
   WF_BACKUP_SCHEMA,
   WF_BACKUP_VERSION,
   type WordFlowBackupV5,
   type WordFlowColors,
+  type WordFlowContext,
+  type WordFlowEntry,
   type WordFlowSettings,
 } from './types';
 
@@ -103,25 +105,98 @@ export interface AnkiAllocation {
   unassignedContextIds: string[];
 }
 
+type AnkiAssignment = {
+  contextStableIds: string[];
+  meaning?: string;
+  targetSenseId?: string;
+  revision?: string;
+};
+
+interface AnkiAllocationResult {
+  allocation?: AnkiAllocation;
+  contextStableId?: string;
+  code?: string;
+  message?: string;
+}
+
 export async function requestAnkiAllocation(
   config: SyncServerConfig,
-  entryId: string,
-  assignment?: {
-    contextStableIds: string[];
-    meaning?: string;
-    targetSenseId?: string;
-    revision?: string;
-  },
-): Promise<{ allocation?: AnkiAllocation; code?: string; message?: string }> {
+  entry: WordFlowEntry,
+  assignment?: AnkiAssignment,
+): Promise<AnkiAllocationResult> {
+  const query = assignment ? '' : `?term=${encodeURIComponent(entry.normalizedTerm)}`;
+  const path = `/v1/vocab/entries/${encodeURIComponent(entry.stableId)}/anki-assignments${query}`;
+  return sendAnkiAllocation(config, path, assignment ? 'PUT' : 'GET', assignment);
+}
+
+export async function captureAnkiExample(
+  config: SyncServerConfig,
+  entry: WordFlowEntry,
+  context: WordFlowContext,
+  assignment: AnkiAssignment,
+): Promise<AnkiAllocationResult> {
+  const source = context.sourceStableId
+    ? await getContextSource(context.sourceStableId)
+    : undefined;
+  return sendAnkiAllocation(config, '/v1/sync/example-assignment', 'POST', {
+    entry: {
+      stableId: entry.stableId,
+      language: entry.language,
+      normalizedTerm: entry.normalizedTerm,
+      displayForm: entry.displayForm,
+      lemma: entry.lemma,
+      forms: entry.forms,
+      exactOnly: entry.exactOnly,
+      status: entry.status,
+      isPhrase: entry.isPhrase,
+      definitions: entry.definitions,
+      phonetics: entry.phonetics,
+      translation: entry.translation,
+      userNote:
+        entry.customDefinition || (typeof entry['userNote'] === 'string' ? entry['userNote'] : ''),
+      createdAt: entry.createdAt,
+      updatedAt: entry.updatedAt,
+    },
+    context: {
+      stableId: context.stableId,
+      entryStableId: context.entryStableId,
+      sourceStableId: context.sourceStableId,
+      sentence: context.sentence,
+      fingerprint: context.fingerprint,
+      translation: context.translation || context.sentenceTranslation || '',
+      createdAt: context.createdAt,
+      updatedAt: context.updatedAt,
+    },
+    source: source
+      ? {
+          stableId: source.stableId,
+          sourceKey: source.sourceKey,
+          title: source.title,
+          url: source.url,
+          lastSeenAt: source.updatedAt,
+          updatedAt: source.updatedAt,
+        }
+      : undefined,
+    assignment,
+  });
+}
+
+async function sendAnkiAllocation(
+  config: SyncServerConfig,
+  path: string,
+  method: 'GET' | 'PUT' | 'POST',
+  body?: object,
+): Promise<AnkiAllocationResult> {
   const baseUrl = normalizeSyncServerUrl(config.url);
-  const path = `/v1/vocab/entries/${encodeURIComponent(entryId)}/anki-assignments`;
   const response = await fetchWithTimeout(baseUrl + path, {
-    method: assignment ? 'PUT' : 'GET',
+    method,
     headers: { ...buildSyncServerHeaders(config), 'Content-Type': 'application/json' },
-    body: assignment ? JSON.stringify(assignment) : undefined,
+    body: body ? JSON.stringify(body) : undefined,
   });
   const result = await response.json().catch(() => ({}));
-  if (response.ok && result.ok === true) return { allocation: result.allocation };
+  if (response.ok && result.ok === true) {
+    return { allocation: result.allocation, contextStableId: result.contextStableId };
+  }
   return {
     code: result.detail?.code || 'assignment_request_failed',
     message:
