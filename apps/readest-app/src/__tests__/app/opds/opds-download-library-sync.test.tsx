@@ -54,9 +54,16 @@ vi.mock('@/hooks/useTheme', () => ({ useTheme: () => {} }));
 vi.mock('@/hooks/useTransferQueue', () => ({ useTransferQueue: () => {} }));
 vi.mock('@/hooks/useKeyDownActions', () => ({ useKeyDownActions: () => {} }));
 vi.mock('@/hooks/useQuotaStats', () => ({ useQuotaStats: () => ({ userProfilePlan: 'pro' }) }));
-vi.mock('@/store/themeStore', () => ({
-  useThemeStore: () => ({ safeAreaInsets: null, isRoundedWindow: false, isIPhoneDuo: false }),
-}));
+vi.mock('@/store/themeStore', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/store/themeStore')>();
+  return {
+    ...actual,
+    useThemeStore: Object.assign(
+      () => ({ safeAreaInsets: null, isRoundedWindow: false, isIPhoneDuo: false }),
+      actual.useThemeStore,
+    ),
+  };
+});
 
 vi.mock('@/app/opds/components/PublicationView', () => ({
   PublicationView: (props: { onDownload: typeof h.onDownload }) => {

@@ -51,6 +51,10 @@ vi.mock('@/services/sync/file/engine', () => ({
   }),
 }));
 
+vi.mock('@/services/sync/file/appPreferences', () => ({
+  syncAppPreferences: vi.fn(async () => {}),
+}));
+
 import FileSyncForm from '@/components/settings/integrations/FileSyncForm';
 
 const stored = {

@@ -92,8 +92,8 @@ interface ThemeState {
   setThemeMode: (mode: ThemeMode) => void;
   setThemeColor: (color: string) => void;
   setThemeScope: (scope: ThemeScope) => void;
-  setScopedThemeMode: (scope: ThemeScope, mode: ThemeMode) => void;
-  setScopedThemeColor: (scope: ThemeScope, color: string) => void;
+  setScopedThemeMode: (scope: ThemeScope, mode: ThemeMode | null) => void;
+  setScopedThemeColor: (scope: ThemeScope, color: string | null) => void;
   getScopedTheme: (scope: ThemeScope) => { themeMode: ThemeMode; themeColor: string };
   resetThemeScopes: () => void;
   /** Paints the browser chrome in `color`; with no argument, re-resolves the last one. */
@@ -399,22 +399,26 @@ export const useThemeStore = create<ThemeState>((set, get) => {
     },
     setScopedThemeMode: (scope, mode) => {
       const isReader = scope === 'reader';
+      if (isReader && mode === null) return;
       if (typeof window !== 'undefined' && localStorage) {
-        localStorage.setItem(isReader ? 'themeMode' : LIBRARY_THEME_MODE_KEY, mode);
+        if (mode === null) localStorage.removeItem(LIBRARY_THEME_MODE_KEY);
+        else localStorage.setItem(isReader ? 'themeMode' : LIBRARY_THEME_MODE_KEY, mode);
       }
       const activeMode = applyActiveScope(
-        isReader ? { readerThemeMode: mode } : { libraryThemeMode: mode },
+        isReader ? { readerThemeMode: mode ?? 'auto' } : { libraryThemeMode: mode },
         isReader,
       );
       syncAmbientLightSubscription(activeMode);
     },
     setScopedThemeColor: (scope, color) => {
       const isReader = scope === 'reader';
+      if (isReader && color === null) return;
       if (typeof window !== 'undefined' && localStorage) {
-        localStorage.setItem(isReader ? 'themeColor' : LIBRARY_THEME_COLOR_KEY, color);
+        if (color === null) localStorage.removeItem(LIBRARY_THEME_COLOR_KEY);
+        else localStorage.setItem(isReader ? 'themeColor' : LIBRARY_THEME_COLOR_KEY, color);
       }
       applyActiveScope(
-        isReader ? { readerThemeColor: color } : { libraryThemeColor: color },
+        isReader ? { readerThemeColor: color ?? 'default' } : { libraryThemeColor: color },
         isReader,
       );
     },

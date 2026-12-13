@@ -1,4 +1,6 @@
 {
+  "Could not sync app preferences. Please sync again.": "应用偏好同步失败，请重新同步。",
+  "This connection also syncs app preferences and WordFlow settings.": "此连接也会同步应用偏好和 WordFlow 设置。",
   "On hold": "搁置中",
   "Mark as On hold": "标记为搁置",
   "(detected)": "(检测到)",

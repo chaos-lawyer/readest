@@ -303,11 +303,6 @@ const IntegrationsPanel: React.FC = () => {
                   provider: _('WebDAV'),
                 })}
               </li>
-              <li>
-                {_(
-                  'App settings, reading statistics, and dictionaries still sync through your Readest account while signed in.',
-                )}
-              </li>
             </Tips>
           </div>
         )}
@@ -332,11 +327,6 @@ const IntegrationsPanel: React.FC = () => {
                 {_('{{provider}} keeps a full copy of your books, progress, and annotations.', {
                   provider: _('Google Drive'),
                 })}
-              </li>
-              <li>
-                {_(
-                  'App settings, reading statistics, and dictionaries still sync through your Readest account while signed in.',
-                )}
               </li>
             </Tips>
           </div>
@@ -364,13 +354,7 @@ const IntegrationsPanel: React.FC = () => {
                 })}
               </li>
             }
-            {
-              <li>
-                {_(
-                  'App settings, reading statistics, and dictionaries still sync through your Readest account while signed in.',
-                )}
-              </li>
-            }
+            {}
             {
               <li>
                 {_(
@@ -407,11 +391,6 @@ const IntegrationsPanel: React.FC = () => {
                   provider: _('OneDrive'),
                 })}
               </li>
-              <li>
-                {_(
-                  'App settings, reading statistics, and dictionaries still sync through your Readest account while signed in.',
-                )}
-              </li>
             </Tips>
           </div>
         )}
@@ -436,11 +415,6 @@ const IntegrationsPanel: React.FC = () => {
                 {_('{{provider}} keeps a full copy of your books, progress, and annotations.', {
                   provider: _('iCloud'),
                 })}
-              </li>
-              <li>
-                {_(
-                  'App settings, reading statistics, and dictionaries still sync through your Readest account while signed in.',
-                )}
               </li>
             </Tips>
           </div>

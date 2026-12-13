@@ -9,6 +9,7 @@ import { useSettingsStore } from '@/store/settingsStore';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useFileSyncStore } from '@/store/fileSyncStore';
 import { eventDispatcher } from '@/utils/event';
+import { syncAppPreferences } from '@/services/sync/file/appPreferences';
 import { formatSyncFailure } from '@/services/sync/file/syncResult';
 import { FileSyncEngine } from '@/services/sync/file/engine';
 import { syncFonts } from '@/services/sync/file/fonts';
@@ -171,6 +172,10 @@ const FileSyncForm: React.FC<FileSyncFormProps> = ({
       await syncFonts(envConfig, provider, strategy).catch((e) =>
         console.warn('[cloudSync] font sync failed', kind, e),
       );
+      await syncAppPreferences(envConfig, provider, deviceId as string, strategy).catch((e) => {
+        result.preferencesSyncFailed = true;
+        console.warn('[cloudSync] preference sync failed', kind, e);
+      });
       const failure = formatSyncFailure(result, _);
       setLastError(kind, failure);
       if (!failure) {
@@ -204,7 +209,14 @@ const FileSyncForm: React.FC<FileSyncFormProps> = ({
         checked={stored.fullSync ?? false}
         onChange={handleToggleFullSync}
       />
-      <SettingsRow label={_('Sync Strategy')}>
+      <SettingsRow
+        label={_('Sync Strategy')}
+        description={
+          settings.syncCategories?.settings === false
+            ? undefined
+            : _('This connection also syncs app preferences and WordFlow settings.')
+        }
+      >
         <SettingsSelect
           value={stored.strategy ?? 'silent'}
           onChange={handleStrategyChange}

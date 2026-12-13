@@ -125,6 +125,27 @@ describe('useLibraryFileSync trigger (issue #5062 Task 8)', () => {
     expect(runFileLibrarySyncPass).toHaveBeenCalledTimes(1);
   });
 
+  it('schedules a pass after an interface setting changes without a library change', async () => {
+    routing.backends = ['webdav'];
+    const initial = useSettingsStore.getState().settings;
+    const { unmount } = renderHook(() => useLibraryFileSync());
+    try {
+      await act(async () => vi.advanceTimersByTimeAsync(5_000));
+      expect(runFileLibrarySyncPass).toHaveBeenCalledTimes(1);
+      act(() => {
+        useSettingsStore.getState().setSettings({
+          ...initial,
+          globalViewSettings: { ...initial.globalViewSettings, uiLanguage: 'zh-CN' },
+        });
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(5_000));
+      expect(runFileLibrarySyncPass).toHaveBeenCalledTimes(2);
+    } finally {
+      unmount();
+      useSettingsStore.getState().setSettings(initial);
+    }
+  });
+
   it('runs a pass when a custom font is imported or deleted (#7793)', async () => {
     routing.backends = ['webdav'];
     useSettingsStore.setState({ settings: { customFonts: [] } as never });

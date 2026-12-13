@@ -2,6 +2,7 @@
 
 import { Check, Loader2, Pencil, Pin, RotateCw, Square, Volume2, X } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import './WordFlowLookupSheet.css';
 import { useEnv } from '@/context/EnvContext';
 import { useReaderStore } from '@/store/readerStore';
 import { useSettingsStore } from '@/store/settingsStore';
@@ -56,13 +57,15 @@ function buildStatusButtonStyle(
   colors: WordFlowColors | undefined,
 ): React.CSSProperties | undefined {
   if (!colorKey) return undefined;
-  const raw = colors?.[colorKey] || DEFAULT_WORDFLOW_COLORS[colorKey];
+  const raw = colors?.[colorKey];
+  if (!raw || raw === DEFAULT_WORDFLOW_COLORS[colorKey]) return undefined;
   const rgb = parseRgbFromCss(raw);
   if (!rgb) return undefined;
   return {
-    backgroundColor: `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.22)`,
-    borderColor: `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.48)`,
-  };
+    '--wf-lv-solid': `rgb(${rgb.r}, ${rgb.g}, ${rgb.b})`,
+    '--wf-lv-bg': `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.16)`,
+    '--wf-lv-border': `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.34)`,
+  } as React.CSSProperties;
 }
 
 function formatSourceLabel(sourceTitle?: string, sourceUrl?: string, maxLen = 32): string {
@@ -85,6 +88,7 @@ function formatSourceLabel(sourceTitle?: string, sourceUrl?: string, maxLen = 32
 
 export const WordFlowLookupSheet: React.FC = () => {
   const { appService } = useEnv();
+  const isDarkMode = useThemeStore((s) => s.isDarkMode);
   const activeLookup = useWordFlowStore((s) => s.activeLookup);
   const settings = useWordFlowStore((s) => s.settings);
   const entriesVersion = useWordFlowStore((s) => s.entriesVersion);
@@ -479,12 +483,8 @@ export const WordFlowLookupSheet: React.FC = () => {
           e.stopPropagation();
           handlePlaySentence(key, targetText, contextStableId);
         }}
-        className={`btn btn-ghost btn-xs shrink-0 gap-1 ${
-          state === 'playing'
-            ? 'text-primary bg-primary/10'
-            : state === 'error'
-              ? 'text-error'
-              : 'text-base-content/70'
+        className={`wf-lookup-play-btn ${
+          state === 'playing' ? 'is-playing' : state === 'error' ? 'is-error' : ''
         }`}
         title={
           state === 'loading'
@@ -505,7 +505,7 @@ export const WordFlowLookupSheet: React.FC = () => {
         ) : (
           <Volume2 size={13} />
         )}
-        <span className='text-[11px]'>
+        <span>
           {state === 'loading'
             ? '生成中'
             : state === 'playing'
@@ -519,8 +519,8 @@ export const WordFlowLookupSheet: React.FC = () => {
   };
 
   const renderTtsPrefsControls = () => (
-    <div className='flex items-center gap-1'>
-      <div className='bg-base-300/60 inline-flex rounded-md p-0.5'>
+    <div className='wf-lookup-tts-prefs'>
+      <div className='wf-lookup-seg'>
         {(['en-US', 'en-GB'] as const).map((acc) => (
           <button
             key={acc}
@@ -530,17 +530,13 @@ export const WordFlowLookupSheet: React.FC = () => {
               const next = setReadestTtsPrefs({ accent: acc });
               setTtsAccent(next.accent);
             }}
-            className={`rounded px-1.5 py-0.5 text-[10px] font-medium transition ${
-              ttsAccent === acc
-                ? 'bg-base-100 text-primary shadow-xs'
-                : 'text-base-content/60 hover:text-base-content'
-            }`}
+            className={`wf-lookup-seg-btn ${ttsAccent === acc ? 'is-active' : ''}`}
           >
             {acc === 'en-US' ? '美音' : '英音'}
           </button>
         ))}
       </div>
-      <div className='bg-base-300/60 inline-flex rounded-md p-0.5'>
+      <div className='wf-lookup-seg'>
         {(['normal', 'slow'] as const).map((spd) => (
           <button
             key={spd}
@@ -550,11 +546,7 @@ export const WordFlowLookupSheet: React.FC = () => {
               const next = setReadestTtsPrefs({ speed: spd });
               setTtsSpeed(next.speed);
             }}
-            className={`rounded px-1.5 py-0.5 text-[10px] font-medium transition ${
-              ttsSpeed === spd
-                ? 'bg-base-100 text-primary shadow-xs'
-                : 'text-base-content/60 hover:text-base-content'
-            }`}
+            className={`wf-lookup-seg-btn ${ttsSpeed === spd ? 'is-active' : ''}`}
           >
             {spd === 'normal' ? '正常' : '慢速'}
           </button>
@@ -570,7 +562,7 @@ export const WordFlowLookupSheet: React.FC = () => {
     const { left, top, bottom } = activeLookup.anchorRect;
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
-    const cardWidth = Math.min(400, vw - 24);
+    const cardWidth = Math.min(368, vw - 24);
     const clampedLeft = Math.max(12, Math.min(left, vw - cardWidth - 12));
     const spaceBelow = vh - bottom - 12;
     const placeAbove = spaceBelow < 260 && top > spaceBelow;
@@ -589,12 +581,11 @@ export const WordFlowLookupSheet: React.FC = () => {
 
   const cardBody = (
     <div
+      data-wf-theme={isDarkMode ? 'dark' : 'light'}
       style={computePopoverStyle()}
-      className={
-        isHoverPopover
-          ? 'bg-base-100 text-base-content border-base-300 z-50 overflow-y-auto rounded-xl border p-3.5 shadow-2xl'
-          : 'bg-base-100 text-base-content border-base-300 max-h-[82vh] w-full max-w-lg overflow-y-auto rounded-t-2xl border p-4 shadow-2xl sm:rounded-2xl'
-      }
+      className={`wf-lookup-card ${
+        isHoverPopover ? `is-popover ${isPinned ? 'is-pinned' : ''}` : 'is-sheet'
+      }`}
       onClick={(e) => e.stopPropagation()}
       onMouseEnter={() => {
         if (!isHoverPopover) return;
@@ -609,88 +600,282 @@ export const WordFlowLookupSheet: React.FC = () => {
         }
       }}
     >
-      {/* Header */}
-      <div className='flex items-start justify-between gap-2'>
-        <div className='min-w-0 flex-1'>
-          <div className='flex items-center gap-2'>
-            <h3 className='truncate text-lg font-bold'>{activeLookup.displayForm}</h3>
+      <div className='wf-lookup-body'>
+        {/* Header */}
+        <div className='wf-lookup-header'>
+          <div className='wf-lookup-title-wrap'>
+            <div className='wf-lookup-title-row'>
+              <h3 className='wf-lookup-word'>{activeLookup.displayForm}</h3>
+              <span className='wf-lookup-status-badge'>{WF_STATUS_LABELS[currentStatus]}</span>
+            </div>
+            {matchMeta &&
+              settings.lemmaMatchingEnabled !== false &&
+              ((entry &&
+                matchMeta.matchedTerm &&
+                matchMeta.matchedTerm !== matchMeta.queriedTerm) ||
+                (!entry &&
+                  matchMeta.suggestedLemma &&
+                  matchMeta.suggestedLemma !== matchMeta.queriedTerm)) && (
+                <div className='wf-lookup-lemma-bar'>
+                  <span className='wf-lookup-lemma-pill'>
+                    {entry ? `→ ${matchMeta.matchedTerm}` : `原型 → ${matchMeta.suggestedLemma}`}
+                  </span>
+                  <button
+                    type='button'
+                    disabled={saving}
+                    className='wf-lookup-exact-btn'
+                    onClick={() =>
+                      void handleSave(
+                        currentStatus === WF_STATUS.UNSAVED_NEW
+                          ? WF_STATUS.LEARNING
+                          : currentStatus,
+                        { saveAsExactForm: true },
+                      )
+                    }
+                  >
+                    单独收藏 {activeLookup.displayForm}
+                  </button>
+                </div>
+              )}
+            {phonetic && <div className='wf-lookup-phonetic'>{phonetic}</div>}
+          </div>
+          <div className='wf-lookup-actions'>
             {!ignored && (
               <button
                 type='button'
-                className='btn btn-ghost btn-xs btn-circle'
+                className='wf-lookup-icon-btn'
                 onClick={handleSpeak}
                 title='朗读'
+                aria-label='朗读'
               >
                 <Volume2 size={15} />
               </button>
             )}
-            <span className='badge badge-sm badge-outline'>{WF_STATUS_LABELS[currentStatus]}</span>
-          </div>
-          {matchMeta &&
-            settings.lemmaMatchingEnabled !== false &&
-            ((entry && matchMeta.matchedTerm && matchMeta.matchedTerm !== matchMeta.queriedTerm) ||
-              (!entry &&
-                matchMeta.suggestedLemma &&
-                matchMeta.suggestedLemma !== matchMeta.queriedTerm)) && (
-              <div className='mt-1 flex flex-wrap items-center gap-1.5 text-[11px]'>
-                <span className='badge badge-info badge-outline badge-xs'>
-                  {entry ? `→ ${matchMeta.matchedTerm}` : `原型 → ${matchMeta.suggestedLemma}`}
-                </span>
-                <button
-                  type='button'
-                  disabled={saving}
-                  className='text-primary hover:underline'
-                  onClick={() =>
-                    void handleSave(
-                      currentStatus === WF_STATUS.UNSAVED_NEW ? WF_STATUS.LEARNING : currentStatus,
-                      { saveAsExactForm: true },
-                    )
-                  }
-                >
-                  单独收藏 {activeLookup.displayForm}
-                </button>
-              </div>
+            {isHoverPopover && (
+              <button
+                type='button'
+                className={`wf-lookup-icon-btn ${isPinned ? 'is-active' : ''}`}
+                onClick={() => setLookupPinned(!isPinned)}
+                title={isPinned ? '取消固定' : '固定浮层'}
+                aria-label={isPinned ? '取消固定' : '固定浮层'}
+              >
+                <Pin size={14} />
+              </button>
             )}
-          {phonetic && <div className='text-base-content/60 mt-0.5 text-xs'>{phonetic}</div>}
-        </div>
-        <div className='flex items-center gap-1'>
-          {isHoverPopover && (
             <button
               type='button'
-              className={`btn btn-ghost btn-xs btn-circle ${isPinned ? 'text-primary bg-primary/10' : ''}`}
-              onClick={() => setLookupPinned(!isPinned)}
-              title={isPinned ? '取消固定' : '固定浮层'}
+              className={`wf-lookup-icon-btn ${editing ? 'is-active' : 'is-quiet'}`}
+              onClick={() => {
+                setEditing((v) => {
+                  const next = !v;
+                  if (next && isHoverPopover) setLookupPinned(true);
+                  return next;
+                });
+              }}
+              title='编辑自定义释义与例句'
+              aria-label='编辑自定义释义与例句'
             >
-              <Pin size={14} />
+              <Pencil size={14} />
             </button>
-          )}
-          <button
-            type='button'
-            className='btn btn-ghost btn-xs btn-circle'
-            onClick={() => {
-              setEditing((v) => {
-                const next = !v;
-                if (next && isHoverPopover) setLookupPinned(true);
-                return next;
-              });
-            }}
-            title='编辑自定义释义与例句'
-          >
-            <Pencil size={15} />
-          </button>
-          <button
-            type='button'
-            className='btn btn-ghost btn-xs btn-circle'
-            onClick={handleCloseLookup}
-            title='关闭'
-          >
-            <X size={16} />
-          </button>
+            <button
+              type='button'
+              className='wf-lookup-icon-btn is-quiet'
+              onClick={handleCloseLookup}
+              title='关闭'
+              aria-label='关闭'
+            >
+              <X size={15} />
+            </button>
+          </div>
         </div>
+
+        {savedNotice && (
+          <div className='wf-lookup-notice'>
+            <Check size={13} />
+            <span>{savedNotice}</span>
+          </div>
+        )}
+
+        {/* Dictionary definitions */}
+        <div className='wf-lookup-defs'>
+          {loading && !translation && definitions.length === 0 ? (
+            <div className='wf-lookup-loading'>
+              <Loader2 size={14} className='animate-spin' />
+              <span>正在查词…</span>
+            </div>
+          ) : (
+            <>
+              {translation && <div className='wf-lookup-translation'>{translation}</div>}
+              {definitions.length > 0 && (
+                <div className='wf-lookup-def-list'>
+                  {definitions.map((item, idx) => (
+                    <div key={`${item.partOfSpeech || 'def'}-${idx}`}>
+                      {item.partOfSpeech && (
+                        <span className='wf-lookup-pos'>{item.partOfSpeech}</span>
+                      )}
+                      {item.domain && <span className='wf-lookup-domain'>{item.domain}</span>}
+                      <span>{item.texts.join(' ; ')}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {!loading && !translation && definitions.length === 0 && !customDef && (
+                <div className='wf-lookup-empty'>
+                  暂未查询到释义，可点击右上角铅笔图标填写自定义释义。
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Custom definition */}
+        {customDef && !editing && (
+          <div className='wf-lookup-note'>
+            <span className='wf-lookup-note-label'>自定义释义</span>
+            <div>{customDef}</div>
+          </div>
+        )}
+
+        {/* Context sentence */}
+        {!ignored &&
+          !editing &&
+          sentence &&
+          (() => {
+            const matchedSaved = savedContexts.find((c) => c.sentence.trim() === sentence.trim());
+            const currentSourceLabel = formatSourceLabel(
+              matchedSaved?.sourceTitle || activeLookup.bookTitle,
+              matchedSaved?.sourceUrl || '',
+            );
+            return (
+              <div className='wf-lookup-context'>
+                <div className='wf-lookup-section-head'>
+                  <span className='wf-lookup-section-label'>当前例句</span>
+                  <div className='flex items-center gap-1.5'>
+                    {renderTtsPrefsControls()}
+                    {renderTtsPlayButton('current', sentence, matchedSaved?.stableId)}
+                  </div>
+                </div>
+                <div className='wf-lookup-sentence'>
+                  {sentence}
+                  {currentSourceLabel && (
+                    <span className='wf-lookup-source'>— {currentSourceLabel}</span>
+                  )}
+                </div>
+                {ttsPlaybackKey === 'current' && ttsErrorMsg && (
+                  <div className='wf-lookup-error'>{ttsErrorMsg}</div>
+                )}
+                {sentenceTranslation && (
+                  <div className='wf-lookup-trans'>{sentenceTranslation}</div>
+                )}
+              </div>
+            );
+          })()}
+
+        {/* Previously saved historical contexts */}
+        {!ignored &&
+          !editing &&
+          (() => {
+            const normalizedCurrent = sentence.trim();
+            const historicalContexts = savedContexts.filter(
+              (ctx) => ctx.sentence.trim() && ctx.sentence.trim() !== normalizedCurrent,
+            );
+            if (historicalContexts.length === 0) return null;
+            return (
+              <div className='wf-lookup-context'>
+                <div className='wf-lookup-section-head'>
+                  <span className='wf-lookup-section-label'>
+                    已保存例句 ({historicalContexts.length})
+                  </span>
+                  {!sentence && renderTtsPrefsControls()}
+                </div>
+                <div className='wf-lookup-history-list'>
+                  {historicalContexts.map((ctx) => {
+                    const ctxTrans = String(
+                      ctx.translation || ctx.sentenceTranslation || '',
+                    ).trim();
+                    const ctxSourceLabel = formatSourceLabel(ctx.sourceTitle, ctx.sourceUrl);
+                    const ctxKey = `hist:${ctx.stableId}`;
+                    return (
+                      <div key={ctx.stableId}>
+                        <div className='wf-lookup-history-row'>
+                          <div className='wf-lookup-sentence min-w-0 flex-1'>
+                            {ctx.sentence}
+                            {ctxSourceLabel && (
+                              <span className='wf-lookup-source'>— {ctxSourceLabel}</span>
+                            )}
+                          </div>
+                          {renderTtsPlayButton(ctxKey, ctx.sentence, ctx.stableId)}
+                        </div>
+                        {ttsPlaybackKey === ctxKey && ttsErrorMsg && (
+                          <div className='wf-lookup-error'>{ttsErrorMsg}</div>
+                        )}
+                        {ctxTrans && <div className='wf-lookup-trans'>{ctxTrans}</div>}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
+
+        {/* Inline Editor */}
+        {editing && (
+          <div className='wf-lookup-editor'>
+            <div className='wf-lookup-field'>
+              <label>自定义释义</label>
+              <textarea
+                rows={2}
+                value={customDef}
+                onChange={(e) => setCustomDef(e.target.value)}
+                placeholder='输入你自己的中文释义或助记...'
+                className='wf-lookup-textarea'
+              />
+            </div>
+            {!ignored && (
+              <div className='wf-lookup-field'>
+                <label>例句</label>
+                <textarea
+                  rows={3}
+                  value={sentence}
+                  onChange={(e) => setSentence(e.target.value)}
+                  placeholder='当前书本例句...'
+                  className='wf-lookup-textarea'
+                />
+              </div>
+            )}
+            <div className='wf-lookup-editor-actions'>
+              <button
+                type='button'
+                className='wf-lookup-btn-quiet'
+                onClick={() => setEditing(false)}
+              >
+                取消
+              </button>
+              <button
+                type='button'
+                disabled={saving}
+                className='wf-lookup-btn-primary'
+                onClick={() =>
+                  void handleSave(
+                    currentStatus === WF_STATUS.UNSAVED_NEW ? WF_STATUS.LEARNING : currentStatus,
+                  )
+                }
+              >
+                保存修改
+              </button>
+            </div>
+          </div>
+        )}
+
+        {dictResult?.provider && (
+          <div className='wf-lookup-provider'>
+            词典来源：{dictResult.provider === 'nas_dict' ? 'NAS 词典' : '在线词典'}
+          </div>
+        )}
       </div>
 
-      {/* Status selector */}
-      <div className='mt-3 flex flex-wrap gap-1.5'>
+      {/* Bottom Mastery Level Bar */}
+      <div className='wf-lookup-levels' role='group' aria-label='熟悉程度'>
         {STATUS_BUTTONS.map(({ status, keyHint, colorKey }) => {
           const active = currentStatus === status;
           const dynamicStyle = buildStatusButtonStyle(colorKey, settings.colors);
@@ -698,216 +883,19 @@ export const WordFlowLookupSheet: React.FC = () => {
             <button
               key={status}
               type='button'
+              data-status={status}
+              aria-pressed={active}
               disabled={saving}
               onClick={() => void handleSave(status)}
               style={dynamicStyle}
-              className={`flex-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
-                colorKey ? 'text-base-content' : 'bg-base-200 text-base-content/70 border-base-300'
-              } ${active ? 'ring-primary ring-2 ring-offset-1' : 'opacity-80 hover:opacity-100'}`}
+              className={`wf-lookup-level-btn ${active ? 'is-active' : ''}`}
             >
-              {WF_STATUS_LABELS[status]}
-              {keyHint ? <span className='ml-1 hidden opacity-60 sm:inline'>{keyHint}</span> : null}
+              <span>{WF_STATUS_LABELS[status]}</span>
+              {keyHint ? <span className='wf-lookup-key-hint'>{keyHint}</span> : null}
             </button>
           );
         })}
       </div>
-
-      {savedNotice && (
-        <div className='text-success mt-2 flex items-center gap-1 text-xs'>
-          <Check size={13} />
-          <span>{savedNotice}</span>
-        </div>
-      )}
-
-      {/* Custom definition */}
-      {customDef && !editing && (
-        <div className='bg-primary/10 border-primary/20 mt-3 rounded-lg border p-2.5 text-sm'>
-          <div className='text-primary mb-0.5 text-[11px] font-semibold'>自定义释义</div>
-          <div className='whitespace-pre-wrap'>{customDef}</div>
-        </div>
-      )}
-
-      {/* Dictionary definitions */}
-      <div className='mt-3 space-y-2 text-sm'>
-        {loading && !translation && definitions.length === 0 ? (
-          <div className='text-base-content/60 flex items-center gap-2 py-3 text-xs'>
-            <Loader2 size={14} className='animate-spin' />
-            <span>正在查词...</span>
-          </div>
-        ) : (
-          <>
-            {translation && <div className='font-medium'>{translation}</div>}
-            {definitions.length > 0 && (
-              <div className='space-y-1.5 text-xs opacity-85'>
-                {definitions.map((item, idx) => (
-                  <div key={`${item.partOfSpeech || 'def'}-${idx}`}>
-                    {item.partOfSpeech && (
-                      <span className='text-primary mr-1.5 font-semibold italic'>
-                        {item.partOfSpeech}
-                      </span>
-                    )}
-                    {item.domain && (
-                      <span className='badge badge-ghost badge-xs mr-1.5'>{item.domain}</span>
-                    )}
-                    <span>{item.texts.join(' ; ')}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-            {!loading && !translation && definitions.length === 0 && !customDef && (
-              <div className='text-base-content/50 text-xs'>
-                暂未查询到释义，可点击右上角铅笔图标填写自定义释义。
-              </div>
-            )}
-          </>
-        )}
-      </div>
-
-      {/* Context sentence */}
-      {!ignored &&
-        !editing &&
-        sentence &&
-        (() => {
-          const matchedSaved = savedContexts.find((c) => c.sentence.trim() === sentence.trim());
-          const currentSourceLabel = formatSourceLabel(
-            matchedSaved?.sourceTitle || activeLookup.bookTitle,
-            matchedSaved?.sourceUrl || '',
-          );
-          return (
-            <div className='bg-base-200/70 mt-3 rounded-lg p-2.5 text-xs leading-relaxed'>
-              <div className='mb-1 flex flex-wrap items-center justify-between gap-1.5'>
-                <span className='text-base-content/50 text-[11px]'>当前例句</span>
-                <div className='flex items-center gap-1.5'>
-                  {renderTtsPrefsControls()}
-                  {renderTtsPlayButton('current', sentence, matchedSaved?.stableId)}
-                </div>
-              </div>
-              <div>
-                {sentence}
-                {currentSourceLabel && (
-                  <span className='text-base-content/50 ml-1.5 text-[11px]'>
-                    — {currentSourceLabel}
-                  </span>
-                )}
-              </div>
-              {ttsPlaybackKey === 'current' && ttsErrorMsg && (
-                <div className='text-error mt-1 text-[11px]'>{ttsErrorMsg}</div>
-              )}
-              {sentenceTranslation && (
-                <div className='text-base-content/75 mt-1.5 border-t border-base-300/60 pt-1.5'>
-                  {sentenceTranslation}
-                </div>
-              )}
-            </div>
-          );
-        })()}
-
-      {/* Previously saved historical contexts */}
-      {!ignored &&
-        !editing &&
-        (() => {
-          const normalizedCurrent = sentence.trim();
-          const historicalContexts = savedContexts.filter(
-            (ctx) => ctx.sentence.trim() && ctx.sentence.trim() !== normalizedCurrent,
-          );
-          if (historicalContexts.length === 0) return null;
-          return (
-            <div className='bg-base-200/50 border-base-300/60 mt-2.5 rounded-lg border p-2.5 text-xs leading-relaxed'>
-              <div className='mb-1.5 flex flex-wrap items-center justify-between gap-1.5'>
-                <span className='text-base-content/50 text-[11px]'>
-                  已保存例句 ({historicalContexts.length})
-                </span>
-                {!sentence && renderTtsPrefsControls()}
-              </div>
-              <div className='max-h-40 space-y-2 overflow-y-auto pr-0.5'>
-                {historicalContexts.map((ctx) => {
-                  const ctxTrans = String(ctx.translation || ctx.sentenceTranslation || '').trim();
-                  const ctxSourceLabel = formatSourceLabel(ctx.sourceTitle, ctx.sourceUrl);
-                  const ctxKey = `hist:${ctx.stableId}`;
-                  return (
-                    <div
-                      key={ctx.stableId}
-                      className='border-base-300/50 border-t pt-2 first:border-t-0 first:pt-0'
-                    >
-                      <div className='flex items-start justify-between gap-2'>
-                        <div className='min-w-0 flex-1'>
-                          {ctx.sentence}
-                          {ctxSourceLabel && (
-                            <span className='text-base-content/50 ml-1.5 text-[11px]'>
-                              — {ctxSourceLabel}
-                            </span>
-                          )}
-                        </div>
-                        {renderTtsPlayButton(ctxKey, ctx.sentence, ctx.stableId)}
-                      </div>
-                      {ttsPlaybackKey === ctxKey && ttsErrorMsg && (
-                        <div className='text-error mt-1 text-[11px]'>{ttsErrorMsg}</div>
-                      )}
-                      {ctxTrans && (
-                        <div className='text-base-content/75 mt-1 text-[11px]'>{ctxTrans}</div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          );
-        })()}
-
-      {/* Inline Editor */}
-      {editing && (
-        <div className='border-base-300 mt-3 space-y-2.5 border-t pt-3'>
-          <div>
-            <label className='mb-1 block text-xs font-medium'>自定义释义</label>
-            <textarea
-              rows={2}
-              value={customDef}
-              onChange={(e) => setCustomDef(e.target.value)}
-              placeholder='输入你自己的中文释义或助记...'
-              className='textarea textarea-bordered textarea-sm w-full'
-            />
-          </div>
-          {!ignored && (
-            <div>
-              <label className='mb-1 block text-xs font-medium'>例句</label>
-              <textarea
-                rows={3}
-                value={sentence}
-                onChange={(e) => setSentence(e.target.value)}
-                placeholder='当前书本例句...'
-                className='textarea textarea-bordered textarea-sm w-full'
-              />
-            </div>
-          )}
-          <div className='flex justify-end gap-2'>
-            <button
-              type='button'
-              className='btn btn-ghost btn-xs'
-              onClick={() => setEditing(false)}
-            >
-              取消
-            </button>
-            <button
-              type='button'
-              disabled={saving}
-              className='btn btn-primary btn-xs'
-              onClick={() =>
-                void handleSave(
-                  currentStatus === WF_STATUS.UNSAVED_NEW ? WF_STATUS.LEARNING : currentStatus,
-                )
-              }
-            >
-              保存修改
-            </button>
-          </div>
-        </div>
-      )}
-
-      {dictResult?.provider && (
-        <div className='text-base-content/40 mt-3 text-right text-[10px]'>
-          词典来源：{dictResult.provider === 'nas_dict' ? 'NAS 词典' : '在线词典'}
-        </div>
-      )}
     </div>
   );
 
@@ -916,10 +904,7 @@ export const WordFlowLookupSheet: React.FC = () => {
   }
 
   return (
-    <div
-      className='fixed inset-0 z-50 flex items-end justify-center bg-black/35 sm:items-center sm:p-4'
-      onClick={handleCloseLookup}
-    >
+    <div className='wf-lookup-backdrop' onClick={handleCloseLookup}>
       {cardBody}
     </div>
   );

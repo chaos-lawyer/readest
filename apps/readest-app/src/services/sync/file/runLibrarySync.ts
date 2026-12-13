@@ -27,6 +27,7 @@ import {
 } from '@/services/sync/file/providerRegistry';
 import { createAppLocalStore } from '@/services/sync/file/appLocalStore';
 import { FileSyncEngine, type SyncLibraryResult } from '@/services/sync/file/engine';
+import { syncAppPreferences } from '@/services/sync/file/appPreferences';
 import { downloadFont, syncFonts } from '@/services/sync/file/fonts';
 
 /**
@@ -145,11 +146,17 @@ const syncOneBackend = async (
   // Custom fonts ride the same pass (#7793); a font failure is not a library one.
   try {
     const provider = await createFileSyncProvider(kind, useSettingsStore.getState().settings);
-    if (provider) await syncFonts(envConfig, provider, strategy);
+    if (provider) {
+      await syncFonts(envConfig, provider, strategy).catch((e) =>
+        console.warn('[cloudSync] font sync failed', kind, e),
+      );
+      await syncAppPreferences(envConfig, provider, deviceId, strategy);
+    }
   } catch (e) {
-    console.warn('[cloudSync] font sync failed', kind, e);
+    result.preferencesSyncFailed = true;
+    console.warn('[cloudSync] preference sync failed', kind, e);
   }
-  if (!result.failures && !result.indexPushFailed) {
+  if (!formatSyncFailure(result, _)) {
     const latest = useSettingsStore.getState().settings;
     const next = { ...latest, [key]: { ...latest[key], lastSyncedAt: Date.now() } };
     useSettingsStore.getState().setSettings(next);
@@ -211,6 +218,7 @@ export const runFileLibrarySyncPass = async (
                 failures: merged.failures + result.failures,
                 failedBooks: [...merged.failedBooks, ...result.failedBooks],
                 indexPushFailed: merged.indexPushFailed || result.indexPushFailed,
+                preferencesSyncFailed: merged.preferencesSyncFailed || result.preferencesSyncFailed,
               }
             : result;
         }

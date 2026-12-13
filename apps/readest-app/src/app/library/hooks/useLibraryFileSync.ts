@@ -2,6 +2,9 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useEnv } from '@/context/EnvContext';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useQuotaStats } from '@/hooks/useQuotaStats';
+import { useThemeStore } from '@/store/themeStore';
+import { useWordFlowStore } from '@/wordflow/store';
+import { readPortablePreferences } from '@/services/sync/file/appPreferences';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useLibraryStore } from '@/store/libraryStore';
 import { debounce } from '@/utils/debounce';
@@ -51,6 +54,40 @@ export const useLibraryFileSync = () => {
   // import) runs the waiting pass now. Cancelling it kept a new book out of
   // library.json until the user next sat on this screen for 5 s (#7464).
   useEffect(() => () => debouncedSync.flush(), [debouncedSync]);
+
+  useEffect(() => {
+    if (!hasBackends || !libraryLoaded) return;
+    let last = JSON.stringify(readPortablePreferences());
+    const schedulePreferences = () => {
+      const next = JSON.stringify(readPortablePreferences());
+      if (next === last) return;
+      last = next;
+      debouncedSync();
+    };
+    const stopSettings = useSettingsStore.subscribe((state, previous) => {
+      if (state.settings.globalViewSettings !== previous.settings.globalViewSettings)
+        schedulePreferences();
+    });
+    const stopTheme = useThemeStore.subscribe((state, previous) => {
+      if (
+        state.readerThemeMode !== previous.readerThemeMode ||
+        state.readerThemeColor !== previous.readerThemeColor ||
+        state.libraryThemeMode !== previous.libraryThemeMode ||
+        state.libraryThemeColor !== previous.libraryThemeColor
+      )
+        schedulePreferences();
+    });
+    const stopWordFlow = useWordFlowStore.subscribe((state, previous) => {
+      if (state.settings !== previous.settings) schedulePreferences();
+    });
+    window.addEventListener('focus', debouncedSync);
+    return () => {
+      window.removeEventListener('focus', debouncedSync);
+      stopSettings();
+      stopTheme();
+      stopWordFlow();
+    };
+  }, [hasBackends, libraryLoaded, debouncedSync]);
 
   // Library changes — import (adds a row), delete (sets deletedAt), book close
   // (bumps updatedAt) — all mutate `library`, so this single effect covers them

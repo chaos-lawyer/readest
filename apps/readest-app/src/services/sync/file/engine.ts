@@ -104,6 +104,7 @@ export interface SyncLibraryResult {
   failures: number;
   /** Per-book failure breakdown for the diagnostic log in the Settings UI. */
   failedBooks: SyncFailureEntry[];
+  preferencesSyncFailed?: boolean;
   /**
    * True when the shared library.json write itself failed (#5900). The per-book
    * uploads may all have succeeded, yet nothing converged: peers read

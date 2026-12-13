@@ -25,6 +25,8 @@ const { syncFonts, downloadFont } = vi.hoisted(() => ({
   downloadFont: vi.fn(async () => true),
 }));
 vi.mock('@/services/sync/file/fonts', () => ({ syncFonts, downloadFont }));
+const { syncAppPreferences } = vi.hoisted(() => ({ syncAppPreferences: vi.fn(async () => {}) }));
+vi.mock('@/services/sync/file/appPreferences', () => ({ syncAppPreferences }));
 
 vi.mock('@/services/sync/file/providerRegistry', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/sync/file/providerRegistry')>();
@@ -128,6 +130,7 @@ describe('runFileLibrarySyncPass', () => {
   beforeEach(() => {
     syncLibrary.mockReset().mockResolvedValue(syncResult({ booksSynced: 1 }));
     syncFonts.mockClear();
+    syncAppPreferences.mockReset().mockResolvedValue(undefined);
     useSettingsStore.getState().setSettings(multiProviderSettings);
     useLibraryStore.setState({ library: [makeBook('h1')], libraryLoaded: true });
     useFileSyncStore.setState({ byKind: {}, activeKind: null, lastErrorByKind: {} });
@@ -138,6 +141,18 @@ describe('runFileLibrarySyncPass', () => {
     const result = await runFileLibrarySyncPass(envConfig, translationFn);
     expect(syncLibrary).toHaveBeenCalledTimes(2);
     expect(result?.booksSynced).toBe(2);
+  });
+
+  test('reports a preferences error even when all book passes complete', async () => {
+    syncAppPreferences.mockRejectedValueOnce(new Error('Cannot write preference file'));
+    const result = await runFileLibrarySyncPass(envConfig, translationFn);
+    expect(syncAppPreferences).toHaveBeenCalledTimes(2);
+    expect(result?.preferencesSyncFailed).toBe(true);
+    expect(result?.booksSynced).toBe(2);
+    expect(useFileSyncStore.getState().lastErrorByKind.webdav).toContain(
+      'Could not sync app preferences',
+    );
+    expect(useSettingsStore.getState().settings.webdav?.lastSyncedAt).toBeUndefined();
   });
 
   test('aggregates failures across backends instead of keeping only the last (#5900)', async () => {
