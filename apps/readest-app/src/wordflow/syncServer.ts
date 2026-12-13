@@ -96,27 +96,40 @@ async function fetchWithTimeout(
   }
 }
 
-export async function saveAnkiSense(
+export interface AnkiAllocation {
+  revision: string;
+  senses: { stableId: string; meaning: string }[];
+  assignments: Record<string, string>;
+  unassignedContextIds: string[];
+}
+
+export async function requestAnkiAllocation(
   config: SyncServerConfig,
   entryId: string,
-  contextId: string,
-  meaning: string,
-): Promise<void> {
+  assignment?: {
+    contextStableIds: string[];
+    meaning?: string;
+    targetSenseId?: string;
+    revision?: string;
+  },
+): Promise<{ allocation?: AnkiAllocation; code?: string; message?: string }> {
   const baseUrl = normalizeSyncServerUrl(config.url);
-  const path = `/v1/vocab/entries/${encodeURIComponent(entryId)}/anki-senses/${encodeURIComponent(contextId)}`;
+  const path = `/v1/vocab/entries/${encodeURIComponent(entryId)}/anki-assignments`;
   const response = await fetchWithTimeout(baseUrl + path, {
-    method: 'PUT',
+    method: assignment ? 'PUT' : 'GET',
     headers: { ...buildSyncServerHeaders(config), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ meaning }),
+    body: assignment ? JSON.stringify(assignment) : undefined,
   });
   const result = await response.json().catch(() => ({}));
-  if (response.ok && result.ok === true) return;
-  throw new Error(
-    result.detail?.message ||
+  if (response.ok && result.ok === true) return { allocation: result.allocation };
+  return {
+    code: result.detail?.code || 'assignment_request_failed',
+    message:
+      result.detail?.message ||
       (response.status === 404
         ? '请更新 WordFlow Sync 服务后重试'
-        : `保存义项卡失败（HTTP ${response.status}）`),
-  );
+        : `例句分配失败（HTTP ${response.status}）`),
+  };
 }
 
 function loadCursor(): number {

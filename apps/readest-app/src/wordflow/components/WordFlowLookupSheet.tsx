@@ -819,13 +819,14 @@ export const WordFlowLookupSheet: React.FC = () => {
             );
           })()}
 
-        {!ignored && !editing && entry && (
+        {!ignored && !editing && (
           <WordFlowSenseEditor
-            key={entry.stableId}
+            key={activeLookup.term}
             settings={settings}
-            entryId={entry.stableId}
+            entry={entry}
             contexts={savedContexts}
             currentSentence={sentence}
+            onSaveCurrent={() => handleSave(entry?.status || WF_STATUS.LEARNING)}
           />
         )}
 
