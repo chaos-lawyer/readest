@@ -121,6 +121,28 @@ export const DEFAULT_WORDFLOW_COLORS: WordFlowColors = {
   known: 'rgba(148, 163, 184, 0.2)',
 };
 
+export const VALID_WORDFLOW_ACCENTS = [
+  'teal',
+  'cobalt',
+  'indigo',
+  'amber',
+  'rose',
+  'slate',
+] as const;
+
+export type WordFlowAccentTheme = (typeof VALID_WORDFLOW_ACCENTS)[number];
+
+export const DEFAULT_WORDFLOW_ACCENT: WordFlowAccentTheme = 'teal';
+
+export function normalizeWordFlowAccent(value: unknown): WordFlowAccentTheme {
+  const clean = String(value ?? '')
+    .trim()
+    .toLowerCase();
+  return (VALID_WORDFLOW_ACCENTS as readonly string[]).includes(clean)
+    ? (clean as WordFlowAccentTheme)
+    : DEFAULT_WORDFLOW_ACCENT;
+}
+
 export interface WordFlowSettings {
   enabled: boolean;
   highlightNewWords: boolean;
@@ -131,6 +153,7 @@ export interface WordFlowSettings {
   maxContextsPerWord: number;
   colors: WordFlowColors;
   colorPreset: string;
+  accentTheme: WordFlowAccentTheme;
   syncServerEnabled: boolean;
   syncServerUrl: string;
   syncServerApiToken: string;
@@ -149,6 +172,7 @@ export const DEFAULT_WORDFLOW_SETTINGS: WordFlowSettings = {
   maxContextsPerWord: 3,
   colors: { ...DEFAULT_WORDFLOW_COLORS },
   colorPreset: 'classic',
+  accentTheme: DEFAULT_WORDFLOW_ACCENT,
   syncServerEnabled: false,
   syncServerUrl: '',
   syncServerApiToken: '',

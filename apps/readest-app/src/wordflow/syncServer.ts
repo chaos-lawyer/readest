@@ -4,8 +4,10 @@ import type { ReadingCoverRequest } from './readingCovers';
 import { exportBackupV5, getContextSource, importBackupV5 } from './storage';
 import {
   DEFAULT_WORDFLOW_COLORS,
+  normalizeWordFlowAccent,
   WF_BACKUP_SCHEMA,
   WF_BACKUP_VERSION,
+  type WordFlowAccentTheme,
   type WordFlowBackupV5,
   type WordFlowColors,
   type WordFlowContext,
@@ -261,9 +263,12 @@ export async function testSyncServerConnection(
   }
 }
 
-export async function fetchServerColors(
-  config: SyncServerConfig,
-): Promise<{ preset: string; colors: WordFlowColors; updatedAt: number } | null> {
+export async function fetchServerColors(config: SyncServerConfig): Promise<{
+  preset: string;
+  colors: WordFlowColors;
+  accent?: WordFlowAccentTheme;
+  updatedAt: number;
+} | null> {
   try {
     const baseUrl = normalizeSyncServerUrl(config.url);
     const headers = buildSyncServerHeaders(config);
@@ -271,6 +276,7 @@ export async function fetchServerColors(
     if (!res.ok) return null;
     const data = (await res.json()) as {
       preset?: string;
+      accent?: string;
       updatedAt?: number;
       rgba?: Partial<WordFlowColors>;
     };
@@ -285,6 +291,9 @@ export async function fetchServerColors(
     return {
       preset: String(data.preset || 'custom'),
       colors,
+      ...(typeof data.accent === 'string' && data.accent.trim()
+        ? { accent: normalizeWordFlowAccent(data.accent) }
+        : {}),
       updatedAt: Number(data.updatedAt) || 0,
     };
   } catch {
@@ -359,6 +368,7 @@ export async function syncWithServer(config: SyncServerConfig): Promise<{
   serverSeq: number;
   colors?: WordFlowColors;
   colorPreset?: string;
+  accentTheme?: WordFlowAccentTheme;
   maxContextsPerWord?: number;
 }> {
   const baseUrl = normalizeSyncServerUrl(config.url);
@@ -721,7 +731,13 @@ export async function syncWithServer(config: SyncServerConfig): Promise<{
     pushedEntries: pushData.accepted?.entries ?? 0,
     pulledEntries: pulledEntries.length,
     serverSeq,
-    ...(colorResult ? { colors: colorResult.colors, colorPreset: colorResult.preset } : {}),
+    ...(colorResult
+      ? {
+          colors: colorResult.colors,
+          colorPreset: colorResult.preset,
+          ...(colorResult.accent ? { accentTheme: colorResult.accent } : {}),
+        }
+      : {}),
     ...(vocabConfig ? { maxContextsPerWord: vocabConfig.maxContextsPerWord } : {}),
   };
 }

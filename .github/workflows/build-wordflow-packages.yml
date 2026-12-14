@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+    tags:
+      - "v*"
   workflow_dispatch:
 
 concurrency:
@@ -11,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-windows:
@@ -58,11 +60,32 @@ jobs:
           pnpm tauri build --target x86_64-pc-windows-msvc --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
 
       - name: Upload Windows installer artifact
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         uses: actions/upload-artifact@v4
         with:
           name: wordflow-readest-windows-x64
           path: target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          retention-days: 1
           if-no-files-found: error
+
+      - name: Publish Windows installer to GitHub Release
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          shopt -s nullglob
+          FILES=(target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe)
+          if [ ${#FILES[@]} -eq 0 ]; then
+            echo "::error::No Windows NSIS installer (.exe) found"
+            exit 1
+          fi
+          TAG="${GITHUB_REF_NAME}"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "$TAG" --generate-notes || true
+          fi
+          gh release view "$TAG" >/dev/null
+          gh release upload "$TAG" "${FILES[@]}" --clobber
 
   build-android:
     name: Build Android APK (arm64)
@@ -154,8 +177,30 @@ jobs:
           pnpm tauri android build --apk --target aarch64
 
       - name: Upload Android APK artifact
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         uses: actions/upload-artifact@v4
         with:
           name: wordflow-readest-android-arm64-apk
-          path: apps/readest-app/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          path: |
+            apps/readest-app/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+            !apps/readest-app/src-tauri/gen/android/app/build/outputs/apk/**/*-unsigned.apk
+          retention-days: 1
           if-no-files-found: error
+
+      - name: Publish Android APK to GitHub Release
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mapfile -t FILES < <(find apps/readest-app/src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' ! -name '*-unsigned.apk')
+          if [ ${#FILES[@]} -eq 0 ]; then
+            echo "::error::No signed Android APK found"
+            exit 1
+          fi
+          TAG="${GITHUB_REF_NAME}"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "$TAG" --generate-notes || true
+          fi
+          gh release view "$TAG" >/dev/null
+          gh release upload "$TAG" "${FILES[@]}" --clobber

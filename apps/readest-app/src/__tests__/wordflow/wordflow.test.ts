@@ -315,4 +315,33 @@ describe('WordFlow Readest module', () => {
     });
     fetchSpy.mockRestore();
   });
+
+  it('fetches synced accent theme alongside vocab colors from /v1/colors', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          preset: 'morandi',
+          accent: 'rose',
+          updatedAt: 12345,
+          rgba: {
+            new: 'rgba(124, 152, 182, 0.24)',
+            learning: 'rgba(212, 163, 115, 0.3)',
+            recognized: 'rgba(201, 138, 124, 0.28)',
+            familiar: 'rgba(132, 169, 140, 0.26)',
+            known: 'rgba(163, 163, 163, 0.18)',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const result = await fetchServerColors({
+      url: 'https://sync.example.com/',
+      apiToken: 'secret-token',
+    });
+    expect(result?.preset).toBe('morandi');
+    expect(result?.accent).toBe('rose');
+    fetchSpy.mockRestore();
+  });
 });

@@ -583,6 +583,9 @@ export const WordFlowLookupSheet: React.FC = () => {
   const cardBody = (
     <div
       data-wf-theme={isDarkMode ? 'dark' : 'light'}
+      data-wf-accent={
+        settings.accentTheme && settings.accentTheme !== 'teal' ? settings.accentTheme : undefined
+      }
       style={computePopoverStyle()}
       className={`wf-lookup-card ${
         isHoverPopover ? `is-popover ${isPinned ? 'is-pinned' : ''}` : 'is-sheet'

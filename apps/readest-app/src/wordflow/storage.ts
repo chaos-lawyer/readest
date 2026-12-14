@@ -2,6 +2,7 @@ import { getLemmaCandidates, resolveCanonicalLemma } from './lemmatizer';
 import { createStableId, normalizeTerm, stringHash } from './normalization';
 import {
   DEFAULT_WORDFLOW_SETTINGS,
+  normalizeWordFlowAccent,
   WF_BACKUP_SCHEMA,
   WF_BACKUP_VERSION,
   WF_STATUS,
@@ -144,6 +145,7 @@ export function loadWordFlowSettings(): WordFlowSettings {
     return {
       ...DEFAULT_WORDFLOW_SETTINGS,
       ...parsed,
+      accentTheme: normalizeWordFlowAccent(parsed.accentTheme),
       colors: {
         ...DEFAULT_WORDFLOW_SETTINGS.colors,
         ...(parsed.colors || {}),

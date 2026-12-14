@@ -34,7 +34,8 @@
   --wf-primary-hover: #115e59;
   --wf-primary-soft: #edf7f6;
   --wf-primary-border: #b8dfda;
-  --wf-primary-ring: rgba(15, 118, 110, 0.16);
+  --wf-primary-rgb: 15, 118, 110;
+  --wf-primary-ring: rgba(var(--wf-primary-rgb), 0.16);
   --wf-primary-ink: #ffffff;
   --wf-success: #047857;
   --wf-warning: #b45309;
@@ -56,7 +57,8 @@
   --wf-lv4-bg: #f1f5f9;
   --wf-lv4-text: #475569;
   --wf-shadow: 0 14px 36px rgba(28, 25, 23, 0.14), 0 2px 8px rgba(28, 25, 23, 0.06);
-  --wf-shadow-pinned: 0 18px 42px rgba(15, 118, 110, 0.16), 0 4px 14px rgba(28, 25, 23, 0.09);
+  --wf-shadow-pinned:
+    0 18px 42px rgba(var(--wf-primary-rgb), 0.16), 0 4px 14px rgba(28, 25, 23, 0.09);
 
   display: flex;
   flex-direction: column;
@@ -85,9 +87,10 @@
   --wf-border-strong: #3f3c35;
   --wf-primary: #2dd4bf;
   --wf-primary-hover: #5eead4;
-  --wf-primary-soft: rgba(45, 212, 191, 0.12);
-  --wf-primary-border: rgba(45, 212, 191, 0.32);
-  --wf-primary-ring: rgba(45, 212, 191, 0.22);
+  --wf-primary-rgb: 45, 212, 191;
+  --wf-primary-soft: rgba(var(--wf-primary-rgb), 0.12);
+  --wf-primary-border: rgba(var(--wf-primary-rgb), 0.32);
+  --wf-primary-ring: rgba(var(--wf-primary-rgb), 0.22);
   --wf-primary-ink: #0a2420;
   --wf-success: #34d399;
   --wf-warning: #fbbf24;
@@ -109,7 +112,98 @@
   --wf-lv4-bg: rgba(148, 163, 184, 0.16);
   --wf-lv4-text: #cbd5e1;
   --wf-shadow: 0 18px 44px rgba(0, 0, 0, 0.52), 0 4px 12px rgba(0, 0, 0, 0.34);
-  --wf-shadow-pinned: 0 20px 48px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(45, 212, 191, 0.28);
+  --wf-shadow-pinned: 0 20px 48px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(var(--wf-primary-rgb), 0.28);
+}
+
+/* Accent Theme Presets (Light & Dark) */
+.wf-lookup-card[data-wf-accent='cobalt'] {
+  --wf-primary: #1d4ed8;
+  --wf-primary-hover: #1e40af;
+  --wf-primary-soft: #eff6ff;
+  --wf-primary-border: #bfdbfe;
+  --wf-primary-rgb: 29, 78, 216;
+  --wf-primary-ink: #ffffff;
+}
+.wf-lookup-card[data-wf-theme='dark'][data-wf-accent='cobalt'] {
+  --wf-primary: #60a5fa;
+  --wf-primary-hover: #93c5fd;
+  --wf-primary-rgb: 96, 165, 250;
+  --wf-primary-soft: rgba(96, 165, 250, 0.13);
+  --wf-primary-border: rgba(96, 165, 250, 0.34);
+  --wf-primary-ring: rgba(96, 165, 250, 0.24);
+  --wf-primary-ink: #0c1c3a;
+}
+
+.wf-lookup-card[data-wf-accent='indigo'] {
+  --wf-primary: #4f46e5;
+  --wf-primary-hover: #4338ca;
+  --wf-primary-soft: #eef2ff;
+  --wf-primary-border: #c7d2fe;
+  --wf-primary-rgb: 79, 70, 229;
+  --wf-primary-ink: #ffffff;
+}
+.wf-lookup-card[data-wf-theme='dark'][data-wf-accent='indigo'] {
+  --wf-primary: #a5b4fc;
+  --wf-primary-hover: #c7d2fe;
+  --wf-primary-rgb: 165, 180, 252;
+  --wf-primary-soft: rgba(165, 180, 252, 0.13);
+  --wf-primary-border: rgba(165, 180, 252, 0.34);
+  --wf-primary-ring: rgba(165, 180, 252, 0.24);
+  --wf-primary-ink: #17143b;
+}
+
+.wf-lookup-card[data-wf-accent='amber'] {
+  --wf-primary: #b45309;
+  --wf-primary-hover: #92400e;
+  --wf-primary-soft: #fef7ec;
+  --wf-primary-border: #f3d19e;
+  --wf-primary-rgb: 180, 83, 9;
+  --wf-primary-ink: #ffffff;
+}
+.wf-lookup-card[data-wf-theme='dark'][data-wf-accent='amber'] {
+  --wf-primary: #fbbf24;
+  --wf-primary-hover: #fcd34d;
+  --wf-primary-rgb: 251, 191, 36;
+  --wf-primary-soft: rgba(251, 191, 36, 0.13);
+  --wf-primary-border: rgba(251, 191, 36, 0.34);
+  --wf-primary-ring: rgba(251, 191, 36, 0.24);
+  --wf-primary-ink: #2c1604;
+}
+
+.wf-lookup-card[data-wf-accent='rose'] {
+  --wf-primary: #be123c;
+  --wf-primary-hover: #9f1239;
+  --wf-primary-soft: #fff1f2;
+  --wf-primary-border: #fecdd3;
+  --wf-primary-rgb: 190, 18, 60;
+  --wf-primary-ink: #ffffff;
+}
+.wf-lookup-card[data-wf-theme='dark'][data-wf-accent='rose'] {
+  --wf-primary: #fb7185;
+  --wf-primary-hover: #fda4af;
+  --wf-primary-rgb: 251, 113, 133;
+  --wf-primary-soft: rgba(251, 113, 133, 0.13);
+  --wf-primary-border: rgba(251, 113, 133, 0.34);
+  --wf-primary-ring: rgba(251, 113, 133, 0.24);
+  --wf-primary-ink: #310914;
+}
+
+.wf-lookup-card[data-wf-accent='slate'] {
+  --wf-primary: #334155;
+  --wf-primary-hover: #1e293b;
+  --wf-primary-soft: #f1f5f9;
+  --wf-primary-border: #cbd5e1;
+  --wf-primary-rgb: 51, 65, 85;
+  --wf-primary-ink: #ffffff;
+}
+.wf-lookup-card[data-wf-theme='dark'][data-wf-accent='slate'] {
+  --wf-primary: #cbd5e1;
+  --wf-primary-hover: #e2e8f0;
+  --wf-primary-rgb: 203, 213, 225;
+  --wf-primary-soft: rgba(203, 213, 225, 0.13);
+  --wf-primary-border: rgba(203, 213, 225, 0.32);
+  --wf-primary-ring: rgba(203, 213, 225, 0.22);
+  --wf-primary-ink: #0f172a;
 }
 
 .wf-lookup-card.is-popover {
@@ -254,12 +348,12 @@
 }
 
 .wf-lookup-icon-btn:hover {
-  background: rgba(15, 118, 110, 0.14);
+  background: rgba(var(--wf-primary-rgb), 0.14);
   transform: translateY(-1px);
 }
 
 .wf-lookup-card[data-wf-theme='dark'] .wf-lookup-icon-btn:hover {
-  background: rgba(45, 212, 191, 0.2);
+  background: rgba(var(--wf-primary-rgb), 0.2);
 }
 
 .wf-lookup-icon-btn.is-active {
@@ -600,9 +694,8 @@
   flex: 0 0 auto;
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 5px;
-  padding: 10px 12px;
-  padding-bottom: max(10px, env(safe-area-inset-bottom));
+  gap: 6px;
+  padding: 12px 12px calc(20px + env(safe-area-inset-bottom, 0px));
   border-top: 1px solid var(--wf-border);
   background: var(--wf-bg-soft);
 }
@@ -614,19 +707,35 @@
   justify-content: center;
   gap: 2px;
   min-width: 0;
-  padding: 6px 2px;
+  min-height: 44px;
+  padding: 10px 4px;
   border: 1px solid var(--wf-lv-border, var(--wf-border));
-  border-radius: 8px;
+  border-radius: 10px;
   background: var(--wf-lv-bg, var(--wf-bg));
   color: var(--wf-lv-text, var(--wf-muted));
-  font-size: 11px;
+  font-size: 12.5px;
   font-weight: 650;
   cursor: pointer;
+  touch-action: manipulation;
   transition:
     transform 0.14s ease,
     background 0.14s ease,
     color 0.14s ease,
     box-shadow 0.14s ease;
+}
+
+@media (min-width: 640px) {
+  .wf-lookup-levels {
+    gap: 5px;
+    padding: 10px 12px;
+  }
+
+  .wf-lookup-level-btn {
+    min-height: 36px;
+    padding: 6px 2px;
+    border-radius: 8px;
+    font-size: 11px;
+  }
 }
 
 .wf-lookup-level-btn:hover:not(:disabled) {
