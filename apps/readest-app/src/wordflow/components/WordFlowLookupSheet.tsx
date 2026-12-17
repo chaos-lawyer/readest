@@ -12,8 +12,14 @@ import { setSystemUIVisibility } from '@/utils/bridge';
 import { eventDispatcher } from '@/utils/event';
 import { lookupDictionary, normalizeDefinitionItems } from '../dictionary';
 import { cancelHoverLookupClose, scheduleHoverLookupClose } from '../highlighter';
-import { findMatchingEntry, getContextsForEntry, getEntryByTerm } from '../storage';
+import {
+  findMatchingEntry,
+  getContextsForEntry,
+  getEntryByTerm,
+  updateEntryAnkiSenses,
+} from '../storage';
 import { useWordFlowStore } from '../store';
+import { allocationToEntrySenses, type AnkiAllocation } from '../syncServer';
 import {
   getReadestTtsPrefs,
   playReadestExampleTts,
@@ -29,6 +35,7 @@ import {
   WF_STATUS_LABELS,
   type DictionaryLookupResult,
   type EntryMatchResult,
+  type WordFlowAnkiSense,
   type WordFlowColors,
   type WordFlowContext,
   type WordFlowEntry,
@@ -108,6 +115,8 @@ export const WordFlowLookupSheet: React.FC = () => {
   const [sentenceTranslation, setSentenceTranslation] = useState('');
   const [savedContexts, setSavedContexts] = useState<WordFlowContext[]>([]);
   const [editing, setEditing] = useState(false);
+  const [senseEditorOpen, setSenseEditorOpen] = useState(false);
+  const [senseTargetContextId, setSenseTargetContextId] = useState<string | undefined>(undefined);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState('');
   const [ttsAccent, setTtsAccent] = useState<ReadestTtsAccent>(() => getReadestTtsPrefs().accent);
@@ -186,6 +195,8 @@ export const WordFlowLookupSheet: React.FC = () => {
     setSentenceTranslation('');
     setSavedContexts([]);
     setEditing(false);
+    setSenseEditorOpen(false);
+    setSenseTargetContextId(undefined);
     setSavedNotice('');
 
     const lemmaEnabled =
@@ -580,13 +591,28 @@ export const WordFlowLookupSheet: React.FC = () => {
     };
   };
 
+  const customAccentStyle: React.CSSProperties | undefined = (() => {
+    if (settings.accentTheme !== 'custom' || !settings.accentTokens) return undefined;
+    const pal = isDarkMode ? settings.accentTokens.dark : settings.accentTokens.light;
+    if (!pal) return undefined;
+    return {
+      '--wf-primary': pal.primary,
+      '--wf-primary-hover': pal.primaryHover,
+      '--wf-primary-soft': pal.primarySoft,
+      '--wf-primary-border': pal.primaryBorder,
+      '--wf-primary-rgb': pal.primaryRgb,
+      '--wf-primary-ring': pal.primaryRing,
+      '--wf-primary-ink': pal.primaryInk,
+    } as React.CSSProperties;
+  })();
+
   const cardBody = (
     <div
       data-wf-theme={isDarkMode ? 'dark' : 'light'}
       data-wf-accent={
         settings.accentTheme && settings.accentTheme !== 'teal' ? settings.accentTheme : undefined
       }
-      style={computePopoverStyle()}
+      style={{ ...computePopoverStyle(), ...customAccentStyle }}
       className={`wf-lookup-card ${
         isHoverPopover ? `is-popover ${isPinned ? 'is-pinned' : ''}` : 'is-sheet'
       }`}
@@ -599,7 +625,7 @@ export const WordFlowLookupSheet: React.FC = () => {
       onMouseLeave={() => {
         if (!isHoverPopover) return;
         setLookupHovered(false);
-        if (!isPinned && !editing) {
+        if (!isPinned && !editing && !senseEditorOpen) {
           scheduleHoverLookupClose(200);
         }
       }}
@@ -672,7 +698,10 @@ export const WordFlowLookupSheet: React.FC = () => {
               onClick={() => {
                 setEditing((v) => {
                   const next = !v;
-                  if (next && isHoverPopover) setLookupPinned(true);
+                  if (next) {
+                    setSenseEditorOpen(false);
+                    if (isHoverPopover) setLookupPinned(true);
+                  }
                   return next;
                 });
               }}
@@ -740,12 +769,50 @@ export const WordFlowLookupSheet: React.FC = () => {
           </div>
         )}
 
+        {/* Special Anki senses (synced offline) */}
+        {!ignored && !editing && !!entry?.ankiSenses?.length && (
+          <div className='wf-lookup-senses'>
+            <span className='wf-lookup-senses-label'>特别义项</span>
+            <div className='wf-lookup-senses-list'>
+              {entry.ankiSenses.map((sense) => (
+                <button
+                  key={sense.stableId}
+                  type='button'
+                  className={`wf-lookup-sense-chip ${sense.paused ? 'is-paused' : ''}`}
+                  title={
+                    settings.syncServerEnabled && settings.syncServerUrl
+                      ? '点击调整该义项例句分配'
+                      : sense.meaning
+                  }
+                  disabled={!settings.syncServerEnabled || !settings.syncServerUrl}
+                  onClick={() => {
+                    setSenseTargetContextId(sense.contextStableIds[0]);
+                    setSenseEditorOpen(true);
+                    if (isHoverPopover) setLookupPinned(true);
+                  }}
+                >
+                  {sense.meaning}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Context sentence */}
         {!ignored &&
           !editing &&
           sentence &&
           (() => {
             const matchedSaved = savedContexts.find((c) => c.sentence.trim() === sentence.trim());
+            const senseByContextId = new Map<string, WordFlowAnkiSense>();
+            for (const sense of entry?.ankiSenses || []) {
+              for (const ctxId of sense.contextStableIds || []) {
+                senseByContextId.set(ctxId, sense);
+              }
+            }
+            const currentSense = matchedSaved?.stableId
+              ? senseByContextId.get(matchedSaved.stableId)
+              : undefined;
             const currentSourceLabel = formatSourceLabel(
               matchedSaved?.sourceTitle || activeLookup.bookTitle,
               matchedSaved?.sourceUrl || '',
@@ -753,7 +820,24 @@ export const WordFlowLookupSheet: React.FC = () => {
             return (
               <div className='wf-lookup-context'>
                 <div className='wf-lookup-section-head'>
-                  <span className='wf-lookup-section-label'>当前例句</span>
+                  <div className='wf-lookup-section-title'>
+                    <span className='wf-lookup-section-label'>当前例句</span>
+                    {currentSense && (
+                      <button
+                        type='button'
+                        className={`wf-lookup-sense-badge ${currentSense.paused ? 'is-paused' : ''}`}
+                        title='点击调整此例句的义项分配'
+                        disabled={!settings.syncServerEnabled || !settings.syncServerUrl}
+                        onClick={() => {
+                          setSenseTargetContextId(matchedSaved?.stableId);
+                          setSenseEditorOpen(true);
+                          if (isHoverPopover) setLookupPinned(true);
+                        }}
+                      >
+                        {currentSense.meaning}
+                      </button>
+                    )}
+                  </div>
                   <div className='flex items-center gap-1.5'>
                     {renderTtsPrefsControls()}
                     {renderTtsPlayButton('current', sentence, matchedSaved?.stableId)}
@@ -784,6 +868,12 @@ export const WordFlowLookupSheet: React.FC = () => {
               (ctx) => ctx.sentence.trim() && ctx.sentence.trim() !== normalizedCurrent,
             );
             if (historicalContexts.length === 0) return null;
+            const senseByContextId = new Map<string, WordFlowAnkiSense>();
+            for (const sense of entry?.ankiSenses || []) {
+              for (const ctxId of sense.contextStableIds || []) {
+                senseByContextId.set(ctxId, sense);
+              }
+            }
             return (
               <div className='wf-lookup-context'>
                 <div className='wf-lookup-section-head'>
@@ -799,10 +889,26 @@ export const WordFlowLookupSheet: React.FC = () => {
                     ).trim();
                     const ctxSourceLabel = formatSourceLabel(ctx.sourceTitle, ctx.sourceUrl);
                     const ctxKey = `hist:${ctx.stableId}`;
+                    const ctxSense = senseByContextId.get(ctx.stableId);
                     return (
                       <div key={ctx.stableId}>
                         <div className='wf-lookup-history-row'>
                           <div className='wf-lookup-sentence min-w-0 flex-1'>
+                            {ctxSense && (
+                              <button
+                                type='button'
+                                className={`wf-lookup-sense-badge is-inline ${ctxSense.paused ? 'is-paused' : ''}`}
+                                title='点击调整此例句的义项分配'
+                                disabled={!settings.syncServerEnabled || !settings.syncServerUrl}
+                                onClick={() => {
+                                  setSenseTargetContextId(ctx.stableId);
+                                  setSenseEditorOpen(true);
+                                  if (isHoverPopover) setLookupPinned(true);
+                                }}
+                              >
+                                {ctxSense.meaning}
+                              </button>
+                            )}
                             {ctx.sentence}
                             {ctxSourceLabel && (
                               <span className='wf-lookup-source'>— {ctxSourceLabel}</span>
@@ -822,14 +928,23 @@ export const WordFlowLookupSheet: React.FC = () => {
             );
           })()}
 
-        {!ignored && !editing && (
+        {!ignored && !editing && senseEditorOpen && (
           <WordFlowSenseEditor
             key={activeLookup.term}
+            open={senseEditorOpen}
             settings={settings}
             entry={entry}
             contexts={savedContexts}
             currentSentence={sentence}
+            initialContextId={senseTargetContextId}
             onSaveCurrent={() => handleSave(entry?.status || WF_STATUS.LEARNING)}
+            onAllocationUpdated={(allocation: AnkiAllocation) => {
+              if (!entry) return;
+              const nextSenses = allocationToEntrySenses(allocation);
+              setEntry((prev) => (prev ? { ...prev, ankiSenses: nextSenses } : prev));
+              void updateEntryAnkiSenses(entry.stableId, nextSenses);
+            }}
+            onClose={() => setSenseEditorOpen(false)}
           />
         )}
 
@@ -882,11 +997,45 @@ export const WordFlowLookupSheet: React.FC = () => {
           </div>
         )}
 
-        {dictResult?.provider && (
-          <div className='wf-lookup-provider'>
-            词典来源：{dictResult.provider === 'nas_dict' ? 'NAS 词典' : '在线词典'}
-          </div>
-        )}
+        {(() => {
+          const canAssignExamples =
+            !ignored &&
+            !editing &&
+            settings.syncServerEnabled &&
+            Boolean(settings.syncServerUrl) &&
+            Boolean(entry) &&
+            (savedContexts.length > 0 || Boolean(sentence));
+          if (!canAssignExamples && !dictResult?.provider) return null;
+          return (
+            <div className='wf-lookup-footer'>
+              {canAssignExamples ? (
+                <button
+                  type='button'
+                  className={`wf-lookup-footer-action ${senseEditorOpen ? 'is-active' : ''}`}
+                  onClick={() => {
+                    setSenseEditorOpen((prev) => {
+                      const next = !prev;
+                      if (next) {
+                        setSenseTargetContextId(undefined);
+                        if (isHoverPopover) setLookupPinned(true);
+                      }
+                      return next;
+                    });
+                  }}
+                >
+                  {senseEditorOpen ? '收起分配' : '分配例句'}
+                </button>
+              ) : (
+                <span />
+              )}
+              {dictResult?.provider && (
+                <span className='wf-lookup-provider'>
+                  词典来源：{dictResult.provider === 'nas_dict' ? 'NAS 词典' : '在线词典'}
+                </span>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       {/* Bottom Mastery Level Bar */}

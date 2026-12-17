@@ -15,9 +15,11 @@ import { normalizeDefinitionItems } from '@/wordflow/dictionary';
 import { attachWordFlowToDocument, detachWordFlowFromDocument } from '@/wordflow/highlighter';
 import { buildStatusMaps, resolveTermStatus, useWordFlowStore } from '@/wordflow/store';
 import {
+  allocationToEntrySenses,
   buildSyncServerHeaders,
   fetchServerColors,
   normalizeSyncServerUrl,
+  sanitizeAnkiSenses,
   testSyncServerConnection,
   translateSentenceViaServer,
 } from '@/wordflow/syncServer';
@@ -343,5 +345,34 @@ describe('WordFlow Readest module', () => {
     expect(result?.preset).toBe('morandi');
     expect(result?.accent).toBe('rose');
     fetchSpy.mockRestore();
+  });
+
+  it('sanitizes synced ankiSenses and converts AnkiAllocation for offline display', () => {
+    expect(sanitizeAnkiSenses(undefined)).toBeUndefined();
+    expect(
+      sanitizeAnkiSenses([
+        { stableId: 's1', meaning: '河岸', contextStableIds: ['c1', '', 'c2'], paused: false },
+        { stableId: '', meaning: 'invalid' },
+        { stableId: 's2', meaning: '堤岸', contextStableIds: ['c3'], paused: true },
+      ]),
+    ).toEqual([
+      { stableId: 's1', meaning: '河岸', contextStableIds: ['c1', 'c2'], paused: false },
+      { stableId: 's2', meaning: '堤岸', contextStableIds: ['c3'], paused: true },
+    ]);
+
+    expect(
+      allocationToEntrySenses({
+        revision: 'rev-1',
+        senses: [
+          { stableId: 's1', meaning: '河岸', paused: false },
+          { stableId: 's2', meaning: '生气', paused: true },
+        ],
+        assignments: { c1: 's1', c2: 's1', c3: 's2' },
+        unassignedContextIds: ['c4'],
+      }),
+    ).toEqual([
+      { stableId: 's1', meaning: '河岸', contextStableIds: ['c1', 'c2'], paused: false },
+      { stableId: 's2', meaning: '生气', contextStableIds: ['c3'], paused: true },
+    ]);
   });
 });

@@ -3,11 +3,13 @@ import { createStableId, normalizeTerm, stringHash } from './normalization';
 import {
   DEFAULT_WORDFLOW_SETTINGS,
   normalizeWordFlowAccent,
+  sanitizeWordFlowAccentTokens,
   WF_BACKUP_SCHEMA,
   WF_BACKUP_VERSION,
   WF_STATUS,
   type DictionaryLookupResult,
   type EntryMatchResult,
+  type WordFlowAnkiSense,
   type WordFlowBackupV5,
   type WordFlowContext,
   type WordFlowEntry,
@@ -130,8 +132,9 @@ async function clearIgnoredExamples(tx: IDBTransaction, entry: WordFlowEntry): P
     } satisfies WordFlowTombstone);
     contexts.delete(example.stableId);
   }
-  if (entry.ankiExampleStableId) {
+  if (entry.ankiExampleStableId || entry.ankiSenses?.length) {
     entry.ankiExampleStableId = '';
+    entry.ankiSenses = [];
     tx.objectStore('entries').put(entry);
   }
 }
@@ -142,10 +145,14 @@ export function loadWordFlowSettings(): WordFlowSettings {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_WORDFLOW_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<WordFlowSettings>;
+    const accentTheme = normalizeWordFlowAccent(parsed.accentTheme);
+    const accentTokens =
+      accentTheme === 'custom' ? sanitizeWordFlowAccentTokens(parsed.accentTokens) : null;
     return {
       ...DEFAULT_WORDFLOW_SETTINGS,
       ...parsed,
-      accentTheme: normalizeWordFlowAccent(parsed.accentTheme),
+      accentTheme: accentTheme === 'custom' && !accentTokens ? 'teal' : accentTheme,
+      accentTokens,
       colors: {
         ...DEFAULT_WORDFLOW_SETTINGS.colors,
         ...(parsed.colors || {}),
@@ -803,6 +810,7 @@ export async function importBackupV5(input: string | WordFlowBackupV5): Promise<
         forms: sanitizedForms,
         exactOnly:
           entry.exactOnly !== undefined ? Boolean(entry.exactOnly) : Boolean(existing?.exactOnly),
+        ankiSenses: entry.ankiSenses !== undefined ? entry.ankiSenses : existing?.ankiSenses,
         language: 'en',
         status: validStatus,
         isPhrase,
@@ -814,6 +822,15 @@ export async function importBackupV5(input: string | WordFlowBackupV5): Promise<
       } else {
         ignoredIds.delete(targetStableId);
       }
+    } else if (
+      existing &&
+      existing.status !== WF_STATUS.IGNORED &&
+      entry.ankiSenses !== undefined
+    ) {
+      entryStore.put({
+        ...existing,
+        ankiSenses: entry.ankiSenses,
+      });
     }
     entryCount += 1;
   }
@@ -851,4 +868,26 @@ export async function importBackupV5(input: string | WordFlowBackupV5): Promise<
 
   await txDone(tx);
   return { entries: entryCount, contexts: contextCount, tombstones: tombstoneCount };
+}
+
+export async function updateEntryAnkiSenses(
+  entryStableId: string,
+  ankiSenses: WordFlowAnkiSense[],
+): Promise<WordFlowEntry | null> {
+  if (!entryStableId) return null;
+  const db = await openDb();
+  const tx = db.transaction('entries', 'readwrite');
+  const store = tx.objectStore('entries');
+  const existing = (await reqToPromise(store.get(entryStableId))) as WordFlowEntry | undefined;
+  if (!existing || existing.status === WF_STATUS.IGNORED) {
+    await txDone(tx);
+    return null;
+  }
+  const updated: WordFlowEntry = {
+    ...existing,
+    ankiSenses,
+  };
+  store.put(updated);
+  await txDone(tx);
+  return updated;
 }

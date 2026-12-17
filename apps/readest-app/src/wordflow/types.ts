@@ -35,6 +35,13 @@ export interface WordFlowDefinitionItem {
   definitions?: string[];
 }
 
+export interface WordFlowAnkiSense {
+  stableId: string;
+  meaning: string;
+  contextStableIds: string[];
+  paused?: boolean;
+}
+
 export interface WordFlowEntry {
   stableId: string;
   normalizedTerm: string;
@@ -52,6 +59,7 @@ export interface WordFlowEntry {
   customDefinition?: string;
   ankiNoteId?: number | null;
   ankiExampleStableId?: string;
+  ankiSenses?: WordFlowAnkiSense[];
   createdAt: number;
   updatedAt: number;
   lastSeenAt: number;
@@ -128,9 +136,26 @@ export const VALID_WORDFLOW_ACCENTS = [
   'amber',
   'rose',
   'slate',
+  'custom',
 ] as const;
 
 export type WordFlowAccentTheme = (typeof VALID_WORDFLOW_ACCENTS)[number];
+
+export interface WordFlowAccentTokenPalette {
+  primary: string;
+  primaryHover: string;
+  primarySoft: string;
+  primaryBorder: string;
+  primaryRgb: string;
+  primaryRing: string;
+  primaryInk: string;
+}
+
+export interface WordFlowAccentTokens {
+  hex: string;
+  light: WordFlowAccentTokenPalette;
+  dark: WordFlowAccentTokenPalette;
+}
 
 export const DEFAULT_WORDFLOW_ACCENT: WordFlowAccentTheme = 'teal';
 
@@ -141,6 +166,38 @@ export function normalizeWordFlowAccent(value: unknown): WordFlowAccentTheme {
   return (VALID_WORDFLOW_ACCENTS as readonly string[]).includes(clean)
     ? (clean as WordFlowAccentTheme)
     : DEFAULT_WORDFLOW_ACCENT;
+}
+
+export function sanitizeWordFlowAccentTokens(raw: unknown): WordFlowAccentTokens | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const pick = (pal: unknown): WordFlowAccentTokenPalette | null => {
+    if (!pal || typeof pal !== 'object') return null;
+    const p = pal as Record<string, unknown>;
+    const keys: (keyof WordFlowAccentTokenPalette)[] = [
+      'primary',
+      'primaryHover',
+      'primarySoft',
+      'primaryBorder',
+      'primaryRgb',
+      'primaryRing',
+      'primaryInk',
+    ];
+    const out = {} as WordFlowAccentTokenPalette;
+    for (const k of keys) {
+      if (typeof p[k] !== 'string' || !String(p[k]).trim()) return null;
+      out[k] = String(p[k]).trim();
+    }
+    return out;
+  };
+  const light = pick(obj['light']);
+  const dark = pick(obj['dark']);
+  if (!light || !dark) return null;
+  return {
+    hex: typeof obj['hex'] === 'string' ? obj['hex'].trim().toLowerCase() : '',
+    light,
+    dark,
+  };
 }
 
 export interface WordFlowSettings {
@@ -154,6 +211,7 @@ export interface WordFlowSettings {
   colors: WordFlowColors;
   colorPreset: string;
   accentTheme: WordFlowAccentTheme;
+  accentTokens: WordFlowAccentTokens | null;
   syncServerEnabled: boolean;
   syncServerUrl: string;
   syncServerApiToken: string;
@@ -173,6 +231,7 @@ export const DEFAULT_WORDFLOW_SETTINGS: WordFlowSettings = {
   colors: { ...DEFAULT_WORDFLOW_COLORS },
   colorPreset: 'classic',
   accentTheme: DEFAULT_WORDFLOW_ACCENT,
+  accentTokens: null,
   syncServerEnabled: false,
   syncServerUrl: '',
   syncServerApiToken: '',

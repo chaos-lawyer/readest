@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react';
+import { X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import {
   type AnkiAllocation,
   captureAnkiExample,
@@ -8,34 +9,88 @@ import {
 import type { WordFlowContext, WordFlowEntry, WordFlowSettings } from '../types';
 
 export const WordFlowSenseEditor = ({
+  open,
   settings,
   entry,
   contexts,
   currentSentence,
+  initialContextId,
   onSaveCurrent,
+  onAllocationUpdated,
+  onClose,
 }: {
+  open: boolean;
   settings: WordFlowSettings;
   entry: WordFlowEntry | null;
   contexts: WordFlowContext[];
   currentSentence: string;
+  initialContextId?: string;
   onSaveCurrent: () => Promise<void>;
+  onAllocationUpdated?: (allocation: AnkiAllocation) => void;
+  onClose: () => void;
 }) => {
   const canonicalIds = useRef(new Map<string, string>());
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [allocation, setAllocation] = useState<AnkiAllocation>();
-  const [selectedId, setSelectedId] = useState<string>();
+  const [selectedId, setSelectedId] = useState<string | undefined>(initialContextId);
   const [target, setTarget] = useState('new');
+  const [meaningInput, setMeaningInput] = useState('');
   const examples = contexts.filter((context) => context.stableId && context.sentence.trim());
   const currentExample = examples.find(
     (context) => context.sentence.trim() === currentSentence.trim(),
   );
-  const currentId = currentExample?.stableId || '';
+  const currentId = currentExample?.stableId || examples[0]?.stableId || '';
   const selected =
     examples.find((context) => context.stableId === selectedId)?.stableId || currentId;
   const unassigned = allocation?.unassignedContextIds || [];
 
+  const resolveTarget = (next: AnkiAllocation | undefined, contextId: string) => {
+    if (!contextId) return 'new';
+    const canonical = canonicalIds.current.get(contextId) || contextId;
+    return next?.assignments[canonical] || 'new';
+  };
+
+  useEffect(() => {
+    if (initialContextId) {
+      setSelectedId(initialContextId);
+      setTarget(resolveTarget(allocation, initialContextId));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialContextId]);
+
+  useEffect(() => {
+    if (!open || !entry) return;
+    let cancelled = false;
+    setBusy(true);
+    setNotice('加载义项…');
+    void (async () => {
+      try {
+        const result = await requestAnkiAllocation(extractSyncServerConfig(settings), entry);
+        if (cancelled) return;
+        setAllocation(result.allocation);
+        setTarget(resolveTarget(result.allocation, initialContextId || selected));
+        if (result.allocation) {
+          onAllocationUpdated?.(result.allocation);
+        }
+        setNotice(
+          result.allocation || result.code === 'entry_not_synced' ? '' : result.message || '',
+        );
+      } catch {
+        if (!cancelled) setNotice('加载义项失败，请重试');
+      } finally {
+        if (!cancelled) setBusy(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, entry?.stableId]);
+
   if (
+    !open ||
+    !entry ||
     !settings.syncServerEnabled ||
     !settings.syncServerUrl ||
     (!examples.length && !currentSentence)
@@ -45,31 +100,15 @@ export const WordFlowSenseEditor = ({
 
   const showAllocation = (next?: AnkiAllocation, contextId = selected) => {
     setAllocation(next);
-    setTarget(next?.assignments[canonicalIds.current.get(contextId) || contextId] || 'new');
+    setTarget(resolveTarget(next, contextId));
+    if (next) onAllocationUpdated?.(next);
   };
 
-  const load = async () => {
-    if (!entry || busy) return;
-    setBusy(true);
-    setNotice('加载义项…');
-    try {
-      const result = await requestAnkiAllocation(extractSyncServerConfig(settings), entry);
-      showAllocation(result.allocation);
-      setNotice(
-        result.allocation || result.code === 'entry_not_synced' ? '' : result.message || '',
-      );
-    } catch {
-      setNotice('加载义项失败，请重试');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const save = async (form: HTMLFormElement) => {
+  const save = async () => {
     if (!entry || busy || !selected) return;
     const context = examples.find((example) => example.stableId === selected);
     if (!context) return;
-    const meaning = String(new FormData(form).get('meaning') || '').trim();
+    const meaning = meaningInput.trim();
     if (target === 'new' && !meaning) return;
     setBusy(true);
     setNotice('保存中…');
@@ -96,9 +135,11 @@ export const WordFlowSenseEditor = ({
       }
       showAllocation(
         result.allocation,
-        result.allocation.assignments[selected] ? selected : undefined,
+        result.allocation.assignments[canonicalIds.current.get(selected) || selected]
+          ? selected
+          : '',
       );
-      form.reset();
+      setMeaningInput('');
       setNotice('已保存，等待 Anki 同步');
     } catch (error) {
       setNotice(error instanceof Error ? error.message : '保存失败，请重试');
@@ -107,18 +148,30 @@ export const WordFlowSenseEditor = ({
     }
   };
 
+  const showLastUnassignedWarning =
+    !!target &&
+    unassigned.length === 1 &&
+    unassigned[0] === (canonicalIds.current.get(selected) || selected);
+
   return (
-    <details
-      className='px-1 py-1 text-sm'
-      onToggle={(event) => {
-        if (event.currentTarget.open) void load();
-      }}
-    >
-      <summary className='cursor-pointer'>分配例句</summary>
+    <div className='wf-sense-panel'>
+      <div className='wf-sense-panel-head'>
+        <span className='wf-lookup-section-label'>分配例句到义项</span>
+        <button
+          type='button'
+          className='wf-sense-close-btn'
+          onClick={onClose}
+          title='收起'
+          aria-label='收起分配例句'
+        >
+          <X size={13} />
+        </button>
+      </div>
+
       {!!currentSentence && !currentExample && (
         <button
           type='button'
-          className='btn btn-sm btn-ghost mt-2'
+          className='wf-lookup-btn-quiet wf-sense-save-current'
           disabled={busy}
           onClick={async () => {
             setBusy(true);
@@ -132,26 +185,27 @@ export const WordFlowSenseEditor = ({
             }
           }}
         >
-          保存当前例句
+          先保存当前例句
         </button>
       )}
+
       {!!examples.length && (
         <form
-          className='mt-2 grid gap-2'
+          className='wf-sense-form'
           onSubmit={(event) => {
             event.preventDefault();
-            void save(event.currentTarget);
+            void save();
           }}
         >
-          <label className='grid min-w-0 gap-1'>
-            <span>例句</span>
+          {examples.length > 1 && (
             <select
-              className='select select-sm eink-bordered w-full min-w-0'
+              aria-label='选择例句'
+              className='wf-sense-control'
               value={selected}
               onChange={(event) => {
-                setSelectedId(event.target.value);
-                const id = canonicalIds.current.get(event.target.value) || event.target.value;
-                setTarget(allocation?.assignments[id] || 'new');
+                const nextId = event.target.value;
+                setSelectedId(nextId);
+                setTarget(resolveTarget(allocation, nextId));
               }}
               required
             >
@@ -162,49 +216,69 @@ export const WordFlowSenseEditor = ({
                 </option>
               ))}
             </select>
-          </label>
-          <label className='grid min-w-0 gap-1'>
-            <span>分配到</span>
+          )}
+
+          <div className='wf-sense-row'>
             <select
-              className='select select-sm eink-bordered w-full'
+              aria-label='分配到'
+              className='wf-sense-control wf-sense-target'
               value={target}
               onChange={(event) => setTarget(event.target.value)}
             >
-              <option value='new'>新建义项</option>
-              <option value=''>未分配</option>
+              <option value='new'>+ 新建义项</option>
+              <option value=''>未分配（普通卡）</option>
               {allocation?.senses.map((sense) => (
                 <option value={sense.stableId} key={sense.stableId}>
                   {sense.meaning}
                 </option>
               ))}
             </select>
-          </label>
+            {target !== 'new' && (
+              <button
+                type='submit'
+                className='wf-lookup-btn-primary wf-sense-submit'
+                disabled={busy || !selected}
+              >
+                保存
+              </button>
+            )}
+          </div>
+
           {target === 'new' && (
-            <label className='grid gap-1'>
-              <span>释义</span>
+            <div className='wf-sense-row'>
               <input
                 name='meaning'
-                className='input input-sm eink-bordered w-full'
+                aria-label='义项释义'
+                placeholder='输入特别义项释义…'
+                className='wf-sense-control wf-sense-target'
+                value={meaningInput}
+                onChange={(event) => setMeaningInput(event.target.value)}
                 maxLength={240}
                 required
               />
-            </label>
+              <button
+                type='submit'
+                className='wf-lookup-btn-primary wf-sense-submit'
+                disabled={busy || !selected || !meaningInput.trim()}
+              >
+                保存
+              </button>
+            </div>
           )}
-          {!!target &&
-            unassigned.length === 1 &&
-            unassigned[0] === (canonicalIds.current.get(selected) || selected) && (
-              <p className='text-xs'>最后一条未分配例句移走后，普通 Anki 卡及其复习历史会删除。</p>
-            )}
-          <button
-            type='submit'
-            className='btn btn-sm btn-contrast justify-self-start'
-            disabled={busy}
-          >
-            保存分配
-          </button>
+
+          {showLastUnassignedWarning && (
+            <p className='wf-sense-warning'>
+              最后一条未分配例句移走后，普通 Anki 卡及其复习历史会删除。
+            </p>
+          )}
         </form>
       )}
-      {notice && <div role='status'>{notice}</div>}
-    </details>
+
+      {notice && (
+        <div role='status' className='wf-sense-notice'>
+          {notice}
+        </div>
+      )}
+    </div>
   );
 };

@@ -385,7 +385,9 @@ export const useWordFlowStore = create<WordFlowState>((set, get) => ({
         syncServerLastSync: result.syncedAt,
         ...(result.colors ? { colors: result.colors } : {}),
         ...(result.colorPreset ? { colorPreset: result.colorPreset } : {}),
-        ...(result.accentTheme ? { accentTheme: result.accentTheme } : {}),
+        ...(result.accentTheme
+          ? { accentTheme: result.accentTheme, accentTokens: result.accentTokens ?? null }
+          : {}),
         ...(result.maxContextsPerWord ? { maxContextsPerWord: result.maxContextsPerWord } : {}),
       };
       set((state) => {
@@ -427,7 +429,7 @@ export const useWordFlowStore = create<WordFlowState>((set, get) => ({
     get().updateSettings({
       colors: res.colors,
       colorPreset: res.preset,
-      ...(res.accent ? { accentTheme: res.accent } : {}),
+      ...(res.accent ? { accentTheme: res.accent, accentTokens: res.accentTokens ?? null } : {}),
     });
     return true;
   },

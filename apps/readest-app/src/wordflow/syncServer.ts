@@ -5,9 +5,12 @@ import { exportBackupV5, getContextSource, importBackupV5 } from './storage';
 import {
   DEFAULT_WORDFLOW_COLORS,
   normalizeWordFlowAccent,
+  sanitizeWordFlowAccentTokens,
   WF_BACKUP_SCHEMA,
   WF_BACKUP_VERSION,
   type WordFlowAccentTheme,
+  type WordFlowAccentTokens,
+  type WordFlowAnkiSense,
   type WordFlowBackupV5,
   type WordFlowColors,
   type WordFlowContext,
@@ -102,9 +105,49 @@ async function fetchWithTimeout(
 
 export interface AnkiAllocation {
   revision: string;
-  senses: { stableId: string; meaning: string }[];
+  senses: { stableId: string; meaning: string; paused?: boolean }[];
   assignments: Record<string, string>;
   unassignedContextIds: string[];
+}
+
+export function sanitizeAnkiSenses(raw: unknown): WordFlowAnkiSense[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: WordFlowAnkiSense[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const stableId = String(rec['stableId'] || '').trim();
+    const meaning = String(rec['meaning'] || '').trim();
+    if (!stableId || !meaning) continue;
+    const contextStableIds = Array.isArray(rec['contextStableIds'])
+      ? rec['contextStableIds'].map((id) => String(id || '').trim()).filter(Boolean)
+      : [];
+    out.push({
+      stableId,
+      meaning,
+      contextStableIds,
+      paused: Boolean(rec['paused']),
+    });
+  }
+  return out;
+}
+
+export function allocationToEntrySenses(allocation: AnkiAllocation): WordFlowAnkiSense[] {
+  const contextsBySense = new Map<string, string[]>();
+  for (const [contextId, senseId] of Object.entries(allocation.assignments || {})) {
+    if (!contextId || !senseId) continue;
+    const list = contextsBySense.get(senseId) || [];
+    list.push(contextId);
+    contextsBySense.set(senseId, list);
+  }
+  return (allocation.senses || [])
+    .filter((sense) => sense.stableId && sense.meaning)
+    .map((sense) => ({
+      stableId: sense.stableId,
+      meaning: sense.meaning,
+      contextStableIds: contextsBySense.get(sense.stableId) || [],
+      paused: Boolean(sense.paused),
+    }));
 }
 
 type AnkiAssignment = {
@@ -267,6 +310,7 @@ export async function fetchServerColors(config: SyncServerConfig): Promise<{
   preset: string;
   colors: WordFlowColors;
   accent?: WordFlowAccentTheme;
+  accentTokens?: WordFlowAccentTokens | null;
   updatedAt: number;
 } | null> {
   try {
@@ -277,6 +321,7 @@ export async function fetchServerColors(config: SyncServerConfig): Promise<{
     const data = (await res.json()) as {
       preset?: string;
       accent?: string;
+      accentTokens?: unknown;
       updatedAt?: number;
       rgba?: Partial<WordFlowColors>;
     };
@@ -288,12 +333,14 @@ export async function fetchServerColors(config: SyncServerConfig): Promise<{
       familiar: data.rgba.familiar || DEFAULT_WORDFLOW_COLORS.familiar,
       known: data.rgba.known || DEFAULT_WORDFLOW_COLORS.known,
     };
+    const hasAccent = typeof data.accent === 'string' && Boolean(data.accent.trim());
+    const accent = hasAccent ? normalizeWordFlowAccent(data.accent) : undefined;
+    const accentTokens =
+      accent === 'custom' ? sanitizeWordFlowAccentTokens(data.accentTokens) : null;
     return {
       preset: String(data.preset || 'custom'),
       colors,
-      ...(typeof data.accent === 'string' && data.accent.trim()
-        ? { accent: normalizeWordFlowAccent(data.accent) }
-        : {}),
+      ...(accent ? { accent, accentTokens } : {}),
       updatedAt: Number(data.updatedAt) || 0,
     };
   } catch {
@@ -369,6 +416,7 @@ export async function syncWithServer(config: SyncServerConfig): Promise<{
   colors?: WordFlowColors;
   colorPreset?: string;
   accentTheme?: WordFlowAccentTheme;
+  accentTokens?: WordFlowAccentTokens | null;
   maxContextsPerWord?: number;
 }> {
   const baseUrl = normalizeSyncServerUrl(config.url);
@@ -627,6 +675,7 @@ export async function syncWithServer(config: SyncServerConfig): Promise<{
           phonetics: (raw['phonetics'] as WordFlowBackupV5['entries'][number]['phonetics']) || {},
           customDefinition: String(raw['userNote'] || ''),
           ankiExampleStableId: String(raw['ankiExampleStableId'] || ''),
+          ankiSenses: sanitizeAnkiSenses(raw['ankiSenses']),
           createdAt: Number(raw['createdAt'] || Date.now()),
           updatedAt: Number(raw['updatedAt'] || Date.now()),
           lastSeenAt: Number(raw['updatedAt'] || Date.now()),
@@ -735,7 +784,9 @@ export async function syncWithServer(config: SyncServerConfig): Promise<{
       ? {
           colors: colorResult.colors,
           colorPreset: colorResult.preset,
-          ...(colorResult.accent ? { accentTheme: colorResult.accent } : {}),
+          ...(colorResult.accent
+            ? { accentTheme: colorResult.accent, accentTokens: colorResult.accentTokens ?? null }
+            : {}),
         }
       : {}),
     ...(vocabConfig ? { maxContextsPerWord: vocabConfig.maxContextsPerWord } : {}),
