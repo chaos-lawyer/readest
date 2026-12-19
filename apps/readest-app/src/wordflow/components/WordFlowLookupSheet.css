@@ -288,6 +288,117 @@
   font-weight: 500;
 }
 
+.wf-lookup-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 6px;
+  padding: 2px 8px 2px 4px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--wf-primary);
+  font-size: 11.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.wf-lookup-back-btn:hover {
+  background: var(--wf-primary-soft);
+}
+
+.wf-lookup-morph-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  margin-bottom: 10px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--wf-bg-soft);
+  border: 1px solid var(--wf-border);
+}
+
+.wf-lookup-morph-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--wf-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 0.14s ease,
+    color 0.14s ease;
+}
+
+.wf-lookup-morph-tab:hover:not(.is-active) {
+  color: var(--wf-text);
+}
+
+.wf-lookup-morph-tab.is-active {
+  background: var(--wf-bg);
+  color: var(--wf-text);
+  font-weight: 700;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+.wf-lookup-morph-tab-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wf-lookup-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--wf-muted);
+}
+
+.wf-lookup-status-dot[data-dot-status='1'] {
+  background: #dc2626;
+}
+.wf-lookup-status-dot[data-dot-status='2'] {
+  background: #d97706;
+}
+.wf-lookup-status-dot[data-dot-status='3'] {
+  background: #0f766e;
+}
+.wf-lookup-status-dot[data-dot-status='4'] {
+  background: #16a34a;
+}
+.wf-lookup-status-dot[data-dot-status='-1'] {
+  background: #94a3b8;
+}
+
+.wf-lookup-colloc-action {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--wf-primary);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.wf-lookup-colloc-item {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease;
+}
+
+.wf-lookup-colloc-item:hover {
+  border-color: var(--wf-primary);
+}
+
 .wf-lookup-lemma-bar {
   display: flex;
   align-items: center;

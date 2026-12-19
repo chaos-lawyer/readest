@@ -432,42 +432,47 @@ export interface SaveWordResult {
   contextNeedsTranslation: boolean;
 }
 
+const INFLECTION_GLOSS_RE =
+  /(?:^|原型\s*[:：]\s*)(?:[a-z][a-z'-]*\s*)?是\s*[a-z][a-z'-]+\s*的\s*(?:过去式|过去分词|现在分词|第三人称单数|复数|比较级|最高级|变体)|(?:的(?:过去式|过去分词|现在分词|第三人称单数|复数|比较级|最高级|变体))|(?:past tense|past participle|present participle|plural|comparative|superlative|third[- ]person singular)\s+of\b/i;
+
+export function isPureInflectionDict(
+  dictResult: DictionaryLookupResult | null | undefined,
+  surfaceTerm: string,
+  lemma: string,
+): boolean {
+  const surface = normalizeTerm(surfaceTerm);
+  const base = normalizeTerm(lemma);
+  if (!surface || !base || surface === base || surface.includes(' ')) return false;
+  const defs = Array.isArray(dictResult?.definitions) ? dictResult.definitions : [];
+  const defTexts = defs.map((d) => String(d?.meaning || '').trim()).filter(Boolean);
+  if (defTexts.length > 0) {
+    return defTexts.every((text) => INFLECTION_GLOSS_RE.test(text));
+  }
+  const rawTrans = String(dictResult?.translation || '').trim();
+  if (!rawTrans) return true;
+  const parts = rawTrans
+    .split(/[|\n]/)
+    .map((p) => p.trim())
+    .filter((p) => p && !/^\[[^\]]+\](?:\s*[-–]\s*K\d+)?$/i.test(p));
+  if (!parts.length) return true;
+  return parts.every((part) => INFLECTION_GLOSS_RE.test(part));
+}
+
 export async function saveWordEntry(input: SaveWordInput): Promise<SaveWordResult> {
   const rawNormalized = normalizeTerm(input.term);
   if (!rawNormalized) throw new Error('Invalid empty term');
 
-  const lemmaMatchingEnabled = input.lemmaMatchingEnabled !== false;
-  const saveAsExactForm = Boolean(input.saveAsExactForm);
   const dictLemmaHint = input.dictLemmaHint || input.dictionary?.lemma || '';
-
-  let targetTerm = rawNormalized;
-  let targetDisplayForm = input.displayForm?.trim() || input.term.trim();
-  let targetLemma = rawNormalized.includes(' ')
+  const targetTerm = rawNormalized;
+  const targetDisplayForm = input.displayForm?.trim() || input.term.trim();
+  const targetLemma = rawNormalized.includes(' ')
     ? rawNormalized
     : resolveCanonicalLemma(rawNormalized, dictLemmaHint);
-  let matchedForm = '';
-  let exactOnly: boolean | undefined = saveAsExactForm ? true : undefined;
-
-  if (!saveAsExactForm && lemmaMatchingEnabled && !rawNormalized.includes(' ')) {
-    const matched = await findMatchingEntry(rawNormalized, {
-      lemmaMatchingEnabled: true,
-      dictLemmaHint,
-    });
-    if (matched.entry) {
-      targetTerm = matched.entry.normalizedTerm;
-      targetDisplayForm = matched.entry.displayForm || matched.entry.normalizedTerm;
-      targetLemma = matched.entry.lemma || matched.entry.normalizedTerm;
-      matchedForm = rawNormalized !== targetTerm ? input.displayForm?.trim() || rawNormalized : '';
-      exactOnly = matched.entry.exactOnly;
-    } else if (targetLemma && targetLemma !== rawNormalized) {
-      targetTerm = targetLemma;
-      targetDisplayForm = targetLemma;
-      matchedForm = input.displayForm?.trim() || rawNormalized;
-      exactOnly = false;
-    }
-  } else if (saveAsExactForm) {
-    targetLemma = rawNormalized;
-  }
+  const isNonLemma = Boolean(
+    !rawNormalized.includes(' ') && targetLemma && targetLemma !== rawNormalized,
+  );
+  const matchedForm = '';
+  const exactOnly: boolean | undefined = input.saveAsExactForm ? true : undefined;
 
   const normalizedTerm = targetTerm;
   const db = await openDb();
@@ -485,6 +490,12 @@ export async function saveWordEntry(input: SaveWordInput): Promise<SaveWordResul
 
   const isPhrase = normalizedTerm.includes(' ') ? 1 : 0;
   const stableId = existing?.stableId || createStableId('entry');
+  const resolvedExactOnly =
+    exactOnly !== undefined
+      ? exactOnly
+      : existing?.exactOnly !== undefined
+        ? Boolean(existing.exactOnly)
+        : isNonLemma;
   const mergedEntry: WordFlowEntry = {
     ...(existing || {}),
     stableId,
@@ -492,7 +503,7 @@ export async function saveWordEntry(input: SaveWordInput): Promise<SaveWordResul
     displayForm: existing?.displayForm || targetDisplayForm || normalizedTerm,
     lemma: existing?.lemma || targetLemma || normalizedTerm,
     forms: mergeStoredForms(existing?.forms, matchedForm, normalizedTerm),
-    exactOnly: exactOnly !== undefined ? exactOnly : Boolean(existing?.exactOnly),
+    exactOnly: resolvedExactOnly,
     language: 'en',
     status: input.status,
     isPhrase,

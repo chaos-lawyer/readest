@@ -17,11 +17,12 @@ import {
   type CollocationSuggestion,
 } from '../dictionary';
 import { cancelHoverLookupClose, scheduleHoverLookupClose } from '../highlighter';
+import { resolveCanonicalLemma } from '../lemmatizer';
 import {
   backfillEntryDictionary,
-  findMatchingEntry,
   getContextsForEntry,
   getEntryByTerm,
+  isPureInflectionDict,
   updateEntryAnkiSenses,
 } from '../storage';
 import { useWordFlowStore } from '../store';
@@ -37,13 +38,28 @@ import {
   WF_STATUS,
   WF_STATUS_LABELS,
   type DictionaryLookupResult,
-  type EntryMatchResult,
   type WordFlowAnkiSense,
   type WordFlowColors,
   type WordFlowContext,
   type WordFlowEntry,
   type WordFlowStatus,
 } from '../types';
+
+interface MorphPair {
+  surface: string;
+  surfaceDisplay: string;
+  surfaceStatus: WordFlowStatus;
+  lemma: string;
+  lemmaStatus: WordFlowStatus;
+}
+
+interface LookupViewTarget {
+  term: string;
+  displayForm: string;
+  morphPair: MorphPair | null;
+  exactOnlyLookup: boolean;
+  preloadedDict?: DictionaryLookupResult | null;
+}
 
 const STATUS_BUTTONS: Array<{
   status: WordFlowStatus;
@@ -112,7 +128,6 @@ export const WordFlowLookupSheet: React.FC = () => {
   const settings = useWordFlowStore((s) => s.settings);
   const entriesVersion = useWordFlowStore((s) => s.entriesVersion);
   const isPinned = useWordFlowStore((s) => s.isLookupPinned);
-  const openLookup = useWordFlowStore((s) => s.openLookup);
   const closeLookup = useWordFlowStore((s) => s.closeLookup);
   const setLookupPinned = useWordFlowStore((s) => s.setLookupPinned);
   const setLookupHovered = useWordFlowStore((s) => s.setLookupHovered);
@@ -120,7 +135,9 @@ export const WordFlowLookupSheet: React.FC = () => {
 
   const [loading, setLoading] = useState(false);
   const [entry, setEntry] = useState<WordFlowEntry | null>(null);
-  const [matchMeta, setMatchMeta] = useState<EntryMatchResult | null>(null);
+  const [viewTarget, setViewTarget] = useState<LookupViewTarget | null>(null);
+  const [morphPair, setMorphPair] = useState<MorphPair | null>(null);
+  const [navStack, setNavStack] = useState<LookupViewTarget[]>([]);
   const [dictResult, setDictResult] = useState<DictionaryLookupResult | null>(null);
   const [customDef, setCustomDef] = useState('');
   const [sentence, setSentence] = useState('');
@@ -137,7 +154,6 @@ export const WordFlowLookupSheet: React.FC = () => {
   const [collocations, setCollocations] = useState<
     Array<CollocationSuggestion & { savedEntry?: WordFlowEntry | null }>
   >([]);
-  const [savingCollocTerm, setSavingCollocTerm] = useState<string | null>(null);
   const systemUITimersRef = useRef<number[]>([]);
 
   const clearSystemUITimers = useCallback(() => {
@@ -187,22 +203,48 @@ export const WordFlowLookupSheet: React.FC = () => {
     };
   }, [clearSystemUITimers]);
 
+  // Reset navigation stack and viewTarget whenever a new word is clicked/hovered in the book
   useEffect(() => {
     stopReadestExampleTts();
     setTtsPlaybackKey(null);
     setTtsPlaybackState('idle');
     setTtsErrorMsg('');
-    if (!activeLookup) return;
+    if (!activeLookup) {
+      setViewTarget(null);
+      setMorphPair(null);
+      setNavStack([]);
+      return;
+    }
     if (appService?.isMobileApp) {
       clearSystemUITimers();
       if (useReaderStore.getState().hoveredBookKey) {
         useReaderStore.getState().setHoveredBookKey(null);
       }
     }
+    setNavStack([]);
+    setMorphPair(null);
+    setViewTarget({
+      term: activeLookup.term,
+      displayForm: activeLookup.displayForm,
+      morphPair: null,
+      exactOnlyLookup: false,
+    });
+  }, [activeLookup, appService?.isMobileApp, clearSystemUITimers]);
+
+  // Load exact entry & dictionary for current viewTarget (with Plan A smart routing on initial open)
+  useEffect(() => {
+    if (!activeLookup || !viewTarget) {
+      if (!activeLookup) {
+        stopReadestExampleTts();
+        setTtsPlaybackKey(null);
+        setTtsPlaybackState('idle');
+        setTtsErrorMsg('');
+      }
+      return;
+    }
     let cancelled = false;
     setLoading(true);
     setEntry(null);
-    setMatchMeta(null);
     setDictResult(null);
     setCustomDef('');
     setSentence(activeLookup.sentence || '');
@@ -213,17 +255,13 @@ export const WordFlowLookupSheet: React.FC = () => {
     setSenseTargetContextId(undefined);
     setSavedNotice('');
     setCollocations([]);
-    setSavingCollocTerm(null);
 
-    const lemmaEnabled =
-      settings.lemmaMatchingEnabled !== false && !activeLookup.term.includes(' ');
+    const lemmaEnabled = settings.lemmaMatchingEnabled !== false && !viewTarget.term.includes(' ');
 
-    const applyMatchedEntry = async (matched: EntryMatchResult) => {
+    const applyExactEntry = async (existing: WordFlowEntry | null) => {
       if (cancelled) return;
-      setMatchMeta(matched);
-      const existing = matched.entry;
+      setEntry(existing);
       if (existing) {
-        setEntry(existing);
         setCustomDef(existing.customDefinition || '');
         const contexts = await getContextsForEntry(existing.stableId);
         if (!cancelled) {
@@ -248,61 +286,118 @@ export const WordFlowLookupSheet: React.FC = () => {
     };
 
     (async () => {
-      const initialMatch = await findMatchingEntry(activeLookup.term, {
-        lemmaMatchingEnabled: lemmaEnabled,
-      });
+      const exactSurface = await getEntryByTerm(viewTarget.term);
       if (cancelled) return;
-      const localHasInfo = hasEntryDictionaryInfo(initialMatch.entry);
-      if (initialMatch.entry?.status === WF_STATUS.IGNORED && localHasInfo) {
-        await applyMatchedEntry(initialMatch);
+      const localHasInfo = hasEntryDictionaryInfo(exactSurface);
+      if (
+        exactSurface?.status === WF_STATUS.IGNORED &&
+        localHasInfo &&
+        viewTarget.exactOnlyLookup
+      ) {
+        setMorphPair(viewTarget.morphPair);
+        await applyExactEntry(exactSurface);
         if (!cancelled) setLoading(false);
         return;
       }
 
-      // Start network/cache dictionary lookup in parallel with local context loading
-      const lookupPromise = lookupDictionary(activeLookup.term, settings);
-      await applyMatchedEntry(initialMatch);
-      if (cancelled) return;
-      if (localHasInfo) {
-        // Local entry already has definitions/translation; reveal immediately without blocking
-        setLoading(false);
+      const lookupPromise = viewTarget.preloadedDict
+        ? Promise.resolve(viewTarget.preloadedDict)
+        : lookupDictionary(viewTarget.term, settings, { lemmaFallback: false });
+
+      if (viewTarget.exactOnlyLookup) {
+        setMorphPair(viewTarget.morphPair);
+        await applyExactEntry(exactSurface);
+        if (cancelled) return;
+        if (localHasInfo) setLoading(false);
+
+        const result = await lookupPromise;
+        if (cancelled) return;
+        setDictResult(result);
+        if (
+          exactSurface &&
+          !hasEntryDictionaryInfo(exactSurface) &&
+          (result.translation || result.definitions.length > 0)
+        ) {
+          const backfilled = await backfillEntryDictionary(exactSurface.stableId, result);
+          if (!cancelled && backfilled) setEntry(backfilled);
+        }
+        if (!cancelled) setLoading(false);
+        return;
       }
 
-      const result = await lookupPromise;
+      // Initial open from text: check surface + lemma for Plan A smart routing
+      const surfaceDict = await lookupPromise;
       if (cancelled) return;
-      setDictResult(result);
 
-      let resolvedEntry = initialMatch.entry;
-      if (lemmaEnabled && result.lemma && initialMatch.matchType !== 'exact') {
-        const refinedMatch = await findMatchingEntry(activeLookup.term, {
-          lemmaMatchingEnabled: true,
-          dictLemmaHint: result.lemma,
-        });
-        await applyMatchedEntry(refinedMatch);
-        resolvedEntry = refinedMatch.entry;
+      const suggestedLemma = lemmaEnabled
+        ? resolveCanonicalLemma(viewTarget.term, surfaceDict.lemma || '')
+        : '';
+      let nextMorph: MorphPair | null = null;
+      let resolvedEntry = exactSurface;
+      let resolvedDict = surfaceDict;
+
+      if (lemmaEnabled && suggestedLemma && suggestedLemma !== viewTarget.term) {
+        const lemmaEntry = await getEntryByTerm(suggestedLemma);
+        if (cancelled) return;
+        nextMorph = {
+          surface: viewTarget.term,
+          surfaceDisplay: viewTarget.displayForm,
+          surfaceStatus: (exactSurface?.status ?? WF_STATUS.UNSAVED_NEW) as WordFlowStatus,
+          lemma: suggestedLemma,
+          lemmaStatus: (lemmaEntry?.status ?? WF_STATUS.UNSAVED_NEW) as WordFlowStatus,
+        };
+        setMorphPair(nextMorph);
+
+        if (!exactSurface && isPureInflectionDict(surfaceDict, viewTarget.term, suggestedLemma)) {
+          // Auto-route pure inflection to lemma panel
+          const lemmaDict = await lookupDictionary(suggestedLemma, settings, {
+            lemmaFallback: false,
+          });
+          if (cancelled) return;
+          resolvedEntry = lemmaEntry;
+          resolvedDict = lemmaDict;
+          setViewTarget({
+            term: suggestedLemma,
+            displayForm: lemmaEntry?.displayForm || suggestedLemma,
+            morphPair: nextMorph,
+            exactOnlyLookup: true,
+            preloadedDict: lemmaDict,
+          });
+          return;
+        }
+      } else {
+        setMorphPair(null);
       }
 
+      setDictResult(resolvedDict);
+      await applyExactEntry(resolvedEntry);
+      if (cancelled) return;
       if (
-        !cancelled &&
         resolvedEntry &&
         !hasEntryDictionaryInfo(resolvedEntry) &&
-        (result.translation || result.definitions.length > 0)
+        (resolvedDict.translation || resolvedDict.definitions.length > 0)
       ) {
-        const backfilled = await backfillEntryDictionary(resolvedEntry.stableId, result);
+        const backfilled = await backfillEntryDictionary(resolvedEntry.stableId, resolvedDict);
         if (!cancelled && backfilled) setEntry(backfilled);
       }
-
       if (!cancelled) setLoading(false);
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [activeLookup, settings]);
+  }, [activeLookup, viewTarget, settings]);
 
-  // Refresh saved contexts and sentence translation when background translation or save completes
+  // Refresh collocations for current single-word view
   useEffect(() => {
-    if (!activeLookup || editing || entry?.status === WF_STATUS.IGNORED) {
+    const activeTerm = viewTarget?.term || activeLookup?.term || '';
+    if (
+      !activeLookup ||
+      !activeTerm ||
+      activeTerm.includes(' ') ||
+      editing ||
+      entry?.status === WF_STATUS.IGNORED
+    ) {
       setCollocations([]);
       return;
     }
@@ -311,38 +406,37 @@ export const WordFlowLookupSheet: React.FC = () => {
       setCollocations([]);
       return;
     }
+    const focusTerm = morphPair?.surface || activeTerm;
     let cancelled = false;
     void (async () => {
-      const items = await detectSentenceCollocations(
-        activeSentence,
-        activeLookup.term,
-        settings,
-        2,
-      );
+      const items = await detectSentenceCollocations(activeSentence, focusTerm, settings, 2);
       if (cancelled || !items.length) {
         if (!cancelled) setCollocations([]);
         return;
       }
-      const filtered: Array<CollocationSuggestion & { savedEntry?: WordFlowEntry | null }> = [];
+      const enriched: Array<CollocationSuggestion & { savedEntry?: WordFlowEntry | null }> = [];
       for (const item of items) {
         const dotless = item.normalizedTerm.replace(/\b(sb|sth)\./g, '$1');
         const existing =
           (await getEntryByTerm(item.normalizedTerm)) ||
           (dotless !== item.normalizedTerm ? await getEntryByTerm(dotless) : null);
-        if (
-          existing &&
-          (existing.status === WF_STATUS.IGNORED || existing.status >= WF_STATUS.KNOWN)
-        ) {
-          continue;
-        }
-        filtered.push({ ...item, savedEntry: existing });
+        enriched.push({ ...item, savedEntry: existing });
       }
-      if (!cancelled) setCollocations(filtered);
+      if (!cancelled) setCollocations(enriched);
     })();
     return () => {
       cancelled = true;
     };
-  }, [activeLookup, sentence, settings, entry?.status, editing, entriesVersion]);
+  }, [
+    activeLookup,
+    viewTarget?.term,
+    morphPair?.surface,
+    sentence,
+    settings,
+    entry?.status,
+    editing,
+    entriesVersion,
+  ]);
 
   useEffect(() => {
     if (!entry || editing) return;
@@ -366,9 +460,39 @@ export const WordFlowLookupSheet: React.FC = () => {
     };
   }, [entriesVersion, entry, sentence, editing]);
 
+  const handleNavigateBack = useCallback(() => {
+    if (navStack.length === 0) return;
+    const prev = navStack[navStack.length - 1];
+    setNavStack((stack) => stack.slice(0, -1));
+    if (prev) {
+      setViewTarget({ ...prev, exactOnlyLookup: true, preloadedDict: null });
+    }
+  }, [navStack]);
+
+  const handleSwitchMorph = useCallback(
+    (targetTerm: string) => {
+      if (!activeLookup || !morphPair || !viewTarget || viewTarget.term === targetTerm || saving) {
+        return;
+      }
+      if (activeLookup.trigger === 'hover' && activeLookup.anchorRect) {
+        setLookupPinned(true);
+      }
+      const nextDisplay =
+        targetTerm === morphPair.surface ? morphPair.surfaceDisplay || targetTerm : targetTerm;
+      setViewTarget({
+        term: targetTerm,
+        displayForm: nextDisplay,
+        morphPair,
+        exactOnlyLookup: true,
+        preloadedDict: null,
+      });
+    },
+    [activeLookup, morphPair, viewTarget, saving, setLookupPinned],
+  );
+
   const handleSave = useCallback(
-    async (targetStatus: WordFlowStatus, options?: { saveAsExactForm?: boolean }) => {
-      if (!activeLookup || saving) return;
+    async (targetStatus: WordFlowStatus) => {
+      if (!activeLookup || !viewTarget || saving) return;
       setSaving(true);
       try {
         const ignored = targetStatus === WF_STATUS.IGNORED;
@@ -377,15 +501,14 @@ export const WordFlowLookupSheet: React.FC = () => {
           window.speechSynthesis?.cancel();
         }
         const updated = await saveWord({
-          term: activeLookup.term,
-          displayForm: activeLookup.displayForm,
+          term: viewTarget.term,
+          displayForm: viewTarget.displayForm,
           status: targetStatus,
           customDefinition: customDef,
           dictionary: dictResult,
           sentence: ignored ? undefined : sentence,
           bookTitle: activeLookup.bookTitle,
           bookKey: activeLookup.bookKey,
-          saveAsExactForm: Boolean(options?.saveAsExactForm),
           dictLemmaHint: dictResult?.lemma || '',
         });
         setEntry(updated);
@@ -393,27 +516,25 @@ export const WordFlowLookupSheet: React.FC = () => {
           setSavedContexts([]);
           setSentenceTranslation('');
         }
-        setMatchMeta({
-          entry: updated,
-          matchType: updated.normalizedTerm === activeLookup.term ? 'exact' : 'lemma',
-          queriedTerm: activeLookup.term,
-          matchedTerm: updated.normalizedTerm,
-          suggestedLemma: updated.lemma || updated.normalizedTerm,
+        setMorphPair((prev) => {
+          if (!prev) return prev;
+          const next = { ...prev };
+          if (next.lemma === viewTarget.term) next.lemmaStatus = targetStatus;
+          if (next.surface === viewTarget.term) next.surfaceStatus = targetStatus;
+          return next;
         });
         setEditing(false);
         setSavedNotice(
-          options?.saveAsExactForm
-            ? `已单独收藏「${activeLookup.displayForm}」为「${WF_STATUS_LABELS[targetStatus]}」`
-            : `已标记为「${WF_STATUS_LABELS[targetStatus]}」`,
+          `已将「${viewTarget.displayForm}」标记为「${WF_STATUS_LABELS[targetStatus]}」`,
         );
       } finally {
         setSaving(false);
       }
     },
-    [activeLookup, customDef, dictResult, saveWord, saving, sentence],
+    [activeLookup, viewTarget, customDef, dictResult, saveWord, saving, sentence],
   );
 
-  // Android Back button: close lookup sheet (or exit edit mode first) instead of exiting the book
+  // Android Back button: exit edit mode -> pop lookup stack -> close lookup sheet
   useEffect(() => {
     if (!activeLookup) return;
     const handleNativeKeyDown = (event: CustomEvent) => {
@@ -422,6 +543,8 @@ export const WordFlowLookupSheet: React.FC = () => {
       if (editing) {
         setEditing(false);
         restoreMobileSystemUI(false);
+      } else if (navStack.length > 0) {
+        handleNavigateBack();
       } else {
         handleCloseLookup();
       }
@@ -431,9 +554,16 @@ export const WordFlowLookupSheet: React.FC = () => {
     return () => {
       eventDispatcher.offSync('native-key-down', handleNativeKeyDown);
     };
-  }, [activeLookup, editing, handleCloseLookup, restoreMobileSystemUI]);
+  }, [
+    activeLookup,
+    editing,
+    navStack.length,
+    handleNavigateBack,
+    handleCloseLookup,
+    restoreMobileSystemUI,
+  ]);
 
-  // Desktop keyboard shortcuts: 1-4 for status, Space for ignore, Escape to close.
+  // Desktop keyboard shortcuts: 1-4 for status, Space for ignore, Backspace/Escape to go back or close.
   // Intercept both window keydown (capture) and book iframe keydown so Space never turns pages.
   useEffect(() => {
     if (!activeLookup) return;
@@ -454,7 +584,17 @@ export const WordFlowLookupSheet: React.FC = () => {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopImmediatePropagation();
-        handleCloseLookup();
+        if (navStack.length > 0) {
+          handleNavigateBack();
+        } else {
+          handleCloseLookup();
+        }
+        return true;
+      }
+      if (e.key === 'Backspace' && navStack.length > 0) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        handleNavigateBack();
         return true;
       }
       if (e.key === ' ' || e.code === 'Space') {
@@ -500,7 +640,7 @@ export const WordFlowLookupSheet: React.FC = () => {
       eventDispatcher.offSync('iframe-page-turn-keydown', onIframeKeyDown);
       eventDispatcher.offSync('iframe-shortcut-keydown', onIframeKeyDown);
     };
-  }, [activeLookup, handleCloseLookup, handleSave]);
+  }, [activeLookup, navStack.length, handleNavigateBack, handleCloseLookup, handleSave]);
 
   if (!activeLookup) return null;
 
@@ -518,51 +658,37 @@ export const WordFlowLookupSheet: React.FC = () => {
     entry?.phonetics?.uk ||
     '';
 
-  const handleSelectCollocation = async (
+  const handleSelectCollocation = (
     item: CollocationSuggestion & { savedEntry?: WordFlowEntry | null },
   ) => {
-    if (!activeLookup || saving || savingCollocTerm) return;
+    if (!activeLookup || !viewTarget || saving) return;
     if (activeLookup.trigger === 'hover' && activeLookup.anchorRect) {
       setLookupPinned(true);
     }
-    if (item.savedEntry) {
-      openLookup({
-        ...activeLookup,
-        term: item.savedEntry.normalizedTerm,
-        displayForm: item.savedEntry.displayForm || item.canonicalTerm,
-        sentence: sentence || activeLookup.sentence,
-        trigger: 'click',
-      });
-      return;
-    }
-    setSavingCollocTerm(item.normalizedTerm);
-    try {
-      const saved = await saveWord({
-        term: item.canonicalTerm,
-        displayForm: item.canonicalTerm,
-        status: WF_STATUS.LEARNING,
-        dictionary: item.dictionary,
-        sentence: sentence || activeLookup.sentence,
-        bookTitle: activeLookup.bookTitle,
-        bookKey: activeLookup.bookKey,
-      });
-      openLookup({
-        ...activeLookup,
-        term: saved.normalizedTerm,
-        displayForm: saved.displayForm || item.canonicalTerm,
-        sentence: sentence || activeLookup.sentence,
-        trigger: 'click',
-      });
-    } finally {
-      setSavingCollocTerm(null);
-    }
+    setNavStack((stack) => [
+      ...stack,
+      {
+        term: viewTarget.term,
+        displayForm: viewTarget.displayForm,
+        morphPair: morphPair ? { ...morphPair } : null,
+        exactOnlyLookup: true,
+      },
+    ]);
+    setMorphPair(null);
+    setViewTarget({
+      term: item.savedEntry?.normalizedTerm || item.normalizedTerm,
+      displayForm: item.savedEntry?.displayForm || item.canonicalTerm,
+      morphPair: null,
+      exactOnlyLookup: true,
+      preloadedDict: item.dictionary || null,
+    });
   };
 
   const handleRetryDictionary = async () => {
-    if (!activeLookup || loading) return;
+    if (!activeLookup || !viewTarget || loading) return;
     setLoading(true);
     try {
-      const result = await lookupDictionary(activeLookup.term, settings);
+      const result = await lookupDictionary(viewTarget.term, settings, { lemmaFallback: false });
       setDictResult(result);
       if (
         entry &&
@@ -582,7 +708,12 @@ export const WordFlowLookupSheet: React.FC = () => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     try {
       window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(activeLookup.displayForm || activeLookup.term);
+      const utter = new SpeechSynthesisUtterance(
+        viewTarget?.displayForm ||
+          viewTarget?.term ||
+          activeLookup.displayForm ||
+          activeLookup.term,
+      );
       utter.lang = getReadestTtsPrefs().accent;
       window.speechSynthesis.speak(utter);
     } catch {
@@ -735,42 +866,62 @@ export const WordFlowLookupSheet: React.FC = () => {
       }}
     >
       <div className='wf-lookup-body'>
+        {navStack.length > 0 && (
+          <button type='button' className='wf-lookup-back-btn' onClick={handleNavigateBack}>
+            ← 返回{' '}
+            {navStack[navStack.length - 1]?.displayForm || navStack[navStack.length - 1]?.term}
+          </button>
+        )}
+        {morphPair &&
+          morphPair.lemma &&
+          morphPair.surface &&
+          morphPair.lemma !== morphPair.surface && (
+            <div className='wf-lookup-morph-tabs' role='tablist' aria-label='词形切换'>
+              <button
+                type='button'
+                role='tab'
+                aria-selected={viewTarget?.term === morphPair.lemma}
+                className={`wf-lookup-morph-tab ${viewTarget?.term === morphPair.lemma ? 'is-active' : ''}`}
+                onClick={() => handleSwitchMorph(morphPair.lemma)}
+              >
+                <span className='wf-lookup-morph-tab-text'>原型 · {morphPair.lemma}</span>
+                {morphPair.lemmaStatus !== WF_STATUS.UNSAVED_NEW && (
+                  <span
+                    className='wf-lookup-status-dot'
+                    data-dot-status={String(morphPair.lemmaStatus)}
+                    title={WF_STATUS_LABELS[morphPair.lemmaStatus]}
+                  />
+                )}
+              </button>
+              <button
+                type='button'
+                role='tab'
+                aria-selected={viewTarget?.term === morphPair.surface}
+                className={`wf-lookup-morph-tab ${viewTarget?.term === morphPair.surface ? 'is-active' : ''}`}
+                onClick={() => handleSwitchMorph(morphPair.surface)}
+              >
+                <span className='wf-lookup-morph-tab-text'>
+                  文中词形 · {morphPair.surfaceDisplay || morphPair.surface}
+                </span>
+                {morphPair.surfaceStatus !== WF_STATUS.UNSAVED_NEW && (
+                  <span
+                    className='wf-lookup-status-dot'
+                    data-dot-status={String(morphPair.surfaceStatus)}
+                    title={WF_STATUS_LABELS[morphPair.surfaceStatus]}
+                  />
+                )}
+              </button>
+            </div>
+          )}
         {/* Header */}
         <div className='wf-lookup-header'>
           <div className='wf-lookup-title-wrap'>
             <div className='wf-lookup-title-row'>
-              <h3 className='wf-lookup-word'>{activeLookup.displayForm}</h3>
+              <h3 className='wf-lookup-word'>
+                {viewTarget?.displayForm || activeLookup.displayForm}
+              </h3>
               <span className='wf-lookup-status-badge'>{WF_STATUS_LABELS[currentStatus]}</span>
             </div>
-            {matchMeta &&
-              settings.lemmaMatchingEnabled !== false &&
-              ((entry &&
-                matchMeta.matchedTerm &&
-                matchMeta.matchedTerm !== matchMeta.queriedTerm) ||
-                (!entry &&
-                  matchMeta.suggestedLemma &&
-                  matchMeta.suggestedLemma !== matchMeta.queriedTerm)) && (
-                <div className='wf-lookup-lemma-bar'>
-                  <span className='wf-lookup-lemma-pill'>
-                    {entry ? `→ ${matchMeta.matchedTerm}` : `原型 → ${matchMeta.suggestedLemma}`}
-                  </span>
-                  <button
-                    type='button'
-                    disabled={saving}
-                    className='wf-lookup-exact-btn'
-                    onClick={() =>
-                      void handleSave(
-                        currentStatus === WF_STATUS.UNSAVED_NEW
-                          ? WF_STATUS.LEARNING
-                          : currentStatus,
-                        { saveAsExactForm: true },
-                      )
-                    }
-                  >
-                    单独收藏 {activeLookup.displayForm}
-                  </button>
-                </div>
-              )}
             {phonetic && <div className='wf-lookup-phonetic'>{phonetic}</div>}
           </div>
           <div className='wf-lookup-actions'>
@@ -885,10 +1036,18 @@ export const WordFlowLookupSheet: React.FC = () => {
         {!ignored && !editing && collocations.length > 0 && (
           <div className='wf-lookup-collocations'>
             {collocations.map((item) => {
-              const isBusy = savingCollocTerm === item.normalizedTerm;
-              const isAlreadySaved = Boolean(item.savedEntry);
+              const savedStatus = item.savedEntry?.status;
+              const hasSavedStatus =
+                savedStatus !== undefined && savedStatus !== WF_STATUS.UNSAVED_NEW;
               return (
-                <div key={item.normalizedTerm} className='wf-lookup-colloc-item'>
+                <button
+                  key={item.normalizedTerm}
+                  type='button'
+                  disabled={saving}
+                  className='wf-lookup-colloc-item'
+                  title='跳转到该搭配的独立查词面板'
+                  onClick={() => handleSelectCollocation(item)}
+                >
                   <div className='wf-lookup-colloc-main'>
                     <span className='wf-lookup-colloc-badge'>句中搭配</span>
                     <strong className='wf-lookup-colloc-term'>{item.canonicalTerm}</strong>
@@ -898,20 +1057,20 @@ export const WordFlowLookupSheet: React.FC = () => {
                       </span>
                     )}
                   </div>
-                  <button
-                    type='button'
-                    disabled={Boolean(savingCollocTerm) || saving}
-                    className='wf-lookup-colloc-btn'
-                    title={
-                      isAlreadySaved
-                        ? '切换到已收录的搭配词条'
-                        : '按规范搭配形式一键收录并绑定当前例句'
-                    }
-                    onClick={() => void handleSelectCollocation(item)}
-                  >
-                    {isBusy ? '收录中…' : isAlreadySaved ? '查看搭配' : '一键收录'}
-                  </button>
-                </div>
+                  <span className='wf-lookup-colloc-action'>
+                    {hasSavedStatus ? (
+                      <>
+                        <span
+                          className='wf-lookup-status-dot'
+                          data-dot-status={String(savedStatus)}
+                        />
+                        <span>{WF_STATUS_LABELS[savedStatus]}</span>
+                      </>
+                    ) : (
+                      <span>查看 →</span>
+                    )}
+                  </span>
+                </button>
               );
             })}
           </div>
