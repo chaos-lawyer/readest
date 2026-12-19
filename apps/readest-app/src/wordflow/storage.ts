@@ -891,3 +891,33 @@ export async function updateEntryAnkiSenses(
   await txDone(tx);
   return updated;
 }
+
+export async function backfillEntryDictionary(
+  entryStableId: string,
+  dict: Pick<DictionaryLookupResult, 'translation' | 'definitions' | 'phonetics'>,
+): Promise<WordFlowEntry | null> {
+  if (!entryStableId) return null;
+  const hasTranslation = Boolean(String(dict.translation || '').trim());
+  const hasDefinitions = Array.isArray(dict.definitions) && dict.definitions.length > 0;
+  if (!hasTranslation && !hasDefinitions) return null;
+  const db = await openDb();
+  const tx = db.transaction('entries', 'readwrite');
+  const store = tx.objectStore('entries');
+  const existing = (await reqToPromise(store.get(entryStableId))) as WordFlowEntry | undefined;
+  if (!existing) {
+    await txDone(tx);
+    return null;
+  }
+  const now = Date.now();
+  const updated: WordFlowEntry = {
+    ...existing,
+    translation: existing.translation || dict.translation || '',
+    definitions: existing.definitions?.length ? existing.definitions : dict.definitions || [],
+    phonetics:
+      existing.phonetics?.us || existing.phonetics?.uk ? existing.phonetics : dict.phonetics || {},
+    updatedAt: Math.max(now, Number(existing.updatedAt || 0)),
+  };
+  store.put(updated);
+  await txDone(tx);
+  return updated;
+}

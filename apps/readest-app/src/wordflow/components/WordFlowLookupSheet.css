@@ -437,8 +437,31 @@
 }
 
 .wf-lookup-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
   color: var(--wf-muted);
   font-size: 12px;
+}
+
+.wf-lookup-retry-dict-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--wf-primary-border);
+  border-radius: 999px;
+  background: var(--wf-primary-soft);
+  color: var(--wf-primary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.wf-lookup-retry-dict-btn:hover {
+  background: rgba(var(--wf-primary-rgb), 0.16);
 }
 
 /* Custom note */
@@ -527,41 +550,7 @@
   gap: 6px;
 }
 
-/* TTS controls */
-.wf-lookup-tts-prefs {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.wf-lookup-seg {
-  display: inline-flex;
-  padding: 2px;
-  border-radius: 7px;
-  background: var(--wf-bg-soft);
-  border: 1px solid var(--wf-border);
-}
-
-.wf-lookup-seg-btn {
-  border: 0;
-  border-radius: 5px;
-  padding: 2px 6px;
-  background: transparent;
-  color: var(--wf-muted);
-  font-size: 10px;
-  font-weight: 600;
-  cursor: pointer;
-  transition:
-    background 0.14s ease,
-    color 0.14s ease;
-}
-
-.wf-lookup-seg-btn.is-active {
-  background: var(--wf-bg);
-  color: var(--wf-primary);
-  box-shadow: 0 1px 2px rgba(28, 25, 23, 0.08);
-}
-
+/* TTS play button */
 .wf-lookup-play-btn {
   display: inline-flex;
   align-items: center;
@@ -1029,4 +1018,79 @@
 .wf-lookup-level-btn:hover:not(:disabled) .wf-lookup-key-hint {
   background: rgba(255, 255, 255, 0.18);
   color: inherit;
+}
+
+/* Contextual Collocation Extraction Bar */
+.wf-lookup-collocations {
+  margin-top: 8px;
+  display: grid;
+  gap: 6px;
+}
+
+.wf-lookup-colloc-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 9px;
+  background: var(--wf-primary-soft);
+  border: 1px solid var(--wf-primary-border);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.wf-lookup-colloc-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.wf-lookup-colloc-badge {
+  flex-shrink: 0;
+  color: var(--wf-primary);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.wf-lookup-colloc-term {
+  color: var(--wf-text);
+  font-weight: 700;
+}
+
+.wf-lookup-colloc-meaning {
+  color: var(--wf-text-sec);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 210px;
+}
+
+.wf-lookup-colloc-btn {
+  flex-shrink: 0;
+  padding: 3px 9px;
+  border: 1px solid var(--wf-primary-border);
+  border-radius: 999px;
+  background: var(--wf-bg);
+  color: var(--wf-primary);
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.wf-lookup-colloc-btn:hover:not(:disabled) {
+  background: var(--wf-primary);
+  border-color: var(--wf-primary);
+  color: var(--wf-primary-ink);
+}
+
+.wf-lookup-colloc-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
 }

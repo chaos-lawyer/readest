@@ -11,8 +11,10 @@ import {
   normalizeTerm,
   stringHash,
 } from '@/wordflow/normalization';
-import { normalizeDefinitionItems } from '@/wordflow/dictionary';
+import { detectSentenceCollocations, normalizeDefinitionItems } from '@/wordflow/dictionary';
 import { attachWordFlowToDocument, detachWordFlowFromDocument } from '@/wordflow/highlighter';
+import { updatePhraseIndex } from '@/wordflow/phraseIndex';
+import { matchPhrases } from '@/wordflow/phraseMatcher';
 import { buildStatusMaps, resolveTermStatus, useWordFlowStore } from '@/wordflow/store';
 import {
   allocationToEntrySenses,
@@ -374,5 +376,130 @@ describe('WordFlow Readest module', () => {
       { stableId: 's1', meaning: '河岸', contextStableIds: ['c1', 'c2'], paused: false },
       { stableId: 's2', meaning: '生气', contextStableIds: ['c3'], paused: true },
     ]);
+  });
+
+  it('matches discontinuous slot collocations in chapter DOM without swallowing filler words', () => {
+    expect(isEnglishPhrase('take sb. for granted')).toBe(true);
+    expect(isEnglishPhrase("make up one's mind")).toBe(true);
+    expect(isEnglishPhrase('abandon oneself to')).toBe(true);
+    expect(isEnglishPhrase('eat sth.')).toBe(false);
+
+    const now = Date.now();
+    const entries: WordFlowEntry[] = [
+      {
+        stableId: 'entry:take-granted',
+        normalizedTerm: 'take sb. for granted',
+        displayForm: 'take sb. for granted',
+        lemma: 'take sb. for granted',
+        language: 'en',
+        status: WF_STATUS.LEARNING,
+        isPhrase: 1,
+        createdAt: now,
+        updatedAt: now,
+        lastSeenAt: now,
+      },
+      {
+        stableId: 'entry:ominous',
+        normalizedTerm: 'ominous',
+        displayForm: 'ominous',
+        lemma: 'ominous',
+        language: 'en',
+        status: WF_STATUS.RECOGNIZED,
+        isPhrase: 0,
+        createdAt: now,
+        updatedAt: now,
+        lastSeenAt: now,
+      },
+    ];
+
+    const phraseIndex = updatePhraseIndex(entries);
+    const rawMatches = matchPhrases('He took my ominous warning for granted.', phraseIndex, true);
+    expect(rawMatches).toEqual([
+      {
+        term: 'take sb. for granted',
+        start: 3,
+        end: 38,
+        spans: [
+          { start: 3, end: 7 },
+          { start: 27, end: 38 },
+        ],
+      },
+    ]);
+
+    const { statusMap, lemmaStatusMap } = buildStatusMaps(entries);
+    const doc = document.implementation.createHTMLDocument('chapter-colloc');
+    doc.body.innerHTML = '<p>He took my ominous warning for granted.</p>';
+
+    useWordFlowStore.setState({
+      initialized: true,
+      settings: {
+        ...useWordFlowStore.getState().settings,
+        enabled: true,
+        highlightNewWords: true,
+        phraseHighlightEnabled: true,
+        lemmaMatchingEnabled: true,
+      },
+      statusMap,
+      lemmaStatusMap,
+      phraseIndex,
+      activeLookup: null,
+    });
+
+    attachWordFlowToDocument(doc, { bookKey: 'book-colloc', bookTitle: 'Collocation Book' });
+    const spans = Array.from(doc.body.querySelectorAll<HTMLElement>('.wf-word'));
+    expect(
+      spans.map((el) => [el.textContent, el.dataset['wfTerm'], el.dataset['wfPhrase'] || '0']),
+    ).toEqual([
+      ['He', 'he', '0'],
+      ['took', 'take sb. for granted', '1'],
+      ['my', 'my', '0'],
+      ['ominous', 'ominous', '0'],
+      ['warning', 'warning', '0'],
+      ['for granted', 'take sb. for granted', '1'],
+    ]);
+
+    // Clicking the second skeleton span opens the unified collocation entry with the full sentence
+    spans[5]!.click();
+    const lookup = useWordFlowStore.getState().activeLookup;
+    expect(lookup?.term).toBe('take sb. for granted');
+    expect(lookup?.displayForm).toBe('took … for granted');
+    expect(lookup?.sentence).toBe('He took my ominous warning for granted.');
+
+    detachWordFlowFromDocument(doc);
+  });
+
+  it('detects sentence collocations via Sync Server /v1/dict/collocations', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          dictionaryRevision: 'rev-1',
+          items: [
+            {
+              canonicalTerm: 'take sb. for granted',
+              normalizedTerm: 'take sb. for granted',
+              meaning: '视某人为理所当然',
+              entry: {
+                word: 'take sb. for granted',
+                translation: '视某人为理所当然',
+                definitions: [{ partOfSpeech: 'v.', meaning: '视某人为理所当然' }],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const items = await detectSentenceCollocations('He took my warning for granted.', 'granted', {
+      ...useWordFlowStore.getState().settings,
+      syncServerEnabled: true,
+      syncServerUrl: 'https://sync.example.com',
+      syncServerApiToken: 'tok',
+    });
+    expect(items).toHaveLength(1);
+    expect(items[0]?.canonicalTerm).toBe('take sb. for granted');
+    expect(items[0]?.meaning).toBe('视某人为理所当然');
+    expect(items[0]?.dictionary?.definitions[0]?.meaning).toBe('视某人为理所当然');
+    fetchSpy.mockRestore();
   });
 });

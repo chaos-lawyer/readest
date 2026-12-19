@@ -36,6 +36,7 @@ const TRANSPARENT_INLINE = 'span, em, strong, b, i, u, s, small, mark, abbr, cit
 interface PhraseOccurrence {
   term: string;
   displayForm: string;
+  surfaceText: string;
 }
 
 interface PhraseFragment {
@@ -129,20 +130,32 @@ function planGroup(
   const text = texts.map((part) => part ?? '\u2029').join('');
   const matches = matchPhrases(text, index, lemmaMatchingEnabled);
   const occurrences = new Map<number, PhraseOccurrence>();
+  const spanTasks: Array<{ start: number; end: number; occurrence: PhraseOccurrence }> = [];
   for (const match of matches) {
-    const displayForm = text.slice(match.start, match.end);
+    const spans = match.spans?.length ? match.spans : [{ start: match.start, end: match.end }];
+    const displayForm =
+      spans.length > 1
+        ? spans.map((s) => text.slice(s.start, s.end)).join(' … ')
+        : text.slice(match.start, match.end);
+    const surfaceText = text.slice(match.start, match.end);
     const previous = group.occurrences.get(match.start);
     const occurrence =
-      previous?.term === match.term && previous.displayForm === displayForm
+      previous?.term === match.term &&
+      previous.displayForm === displayForm &&
+      previous.surfaceText === surfaceText
         ? previous
-        : { term: match.term, displayForm };
+        : { term: match.term, displayForm, surfaceText };
     occurrences.set(match.start, occurrence);
+    for (const sp of spans) {
+      spanTasks.push({ start: sp.start, end: sp.end, occurrence });
+    }
   }
+  spanTasks.sort((a, b) => a.start - b.start);
   group.occurrences = occurrences;
 
   // Project the group offsets back into the original text nodes.
   let offset = 0;
-  let matchIndex = 0;
+  let taskIndex = 0;
   return group.runs.flatMap((run, i) => {
     const part = texts[i];
     const start = offset;
@@ -150,15 +163,15 @@ function planGroup(
     if (!part) return [];
 
     const phrases: PhraseFragment[] = [];
-    while (matchIndex < matches.length && matches[matchIndex]!.start < offset) {
-      const match = matches[matchIndex]!;
+    while (taskIndex < spanTasks.length && spanTasks[taskIndex]!.start < offset) {
+      const task = spanTasks[taskIndex]!;
       phrases.push({
-        start: Math.max(0, match.start - start),
-        end: Math.min(part.length, match.end - start),
-        occurrence: occurrences.get(match.start)!,
+        start: Math.max(0, task.start - start),
+        end: Math.min(part.length, task.end - start),
+        occurrence: task.occurrence,
       });
-      if (match.end > offset) break;
-      matchIndex++;
+      if (task.end > offset) break;
+      taskIndex++;
     }
 
     if (initial && !phrases.length && !/[A-Za-z]/.test(part)) return [];

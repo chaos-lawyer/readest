@@ -1,6 +1,6 @@
 'use client';
 
-import { Download, Loader2, Palette, RefreshCw, Server, Upload, X } from 'lucide-react';
+import { Download, Loader2, Palette, RefreshCw, Server, Upload, Volume2, X } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import { useEnv } from '@/context/EnvContext';
 import { useTranslation } from '@/hooks/useTranslation';
@@ -11,6 +11,13 @@ import { setSystemUIVisibility } from '@/utils/bridge';
 import { eventDispatcher } from '@/utils/event';
 import { useWordFlowStore } from '../store';
 import { extractSyncServerConfig, testSyncServerConnection } from '../syncServer';
+import {
+  getReadestTtsPrefs,
+  setReadestTtsPrefs,
+  type ReadestTtsAccent,
+  type ReadestTtsPrefs,
+  type ReadestTtsSpeed,
+} from '../ttsPlayer';
 import { DEFAULT_WORDFLOW_COLORS } from '../types';
 
 const PRESET_NAMES: Record<string, string> = {
@@ -43,9 +50,11 @@ export const WordFlowSettingsDialog: React.FC = () => {
   const [syncingColors, setSyncingColors] = useState(false);
   const [colorMsg, setColorMsg] = useState('');
   const [localMsg, setLocalMsg] = useState('');
+  const [ttsPrefs, setTtsPrefs] = useState<ReadestTtsPrefs>(() => getReadestTtsPrefs());
 
   useEffect(() => {
     if (!isOpen) return;
+    setTtsPrefs(getReadestTtsPrefs());
     const handleNativeKeyDown = (event: CustomEvent) => {
       if (event.detail?.keyName !== 'Back') return false;
       (document.activeElement as HTMLElement | null)?.blur?.();
@@ -216,6 +225,54 @@ export const WordFlowSettingsDialog: React.FC = () => {
                 onChange={(e) => updateSettings({ hoverLookupEnabled: e.target.checked })}
               />
             </label>
+          </div>
+
+          {/* Example TTS preferences */}
+          <div className='bg-base-200/50 space-y-2.5 rounded-xl p-3'>
+            <div className='flex items-center gap-1.5 text-sm font-semibold'>
+              <Volume2 size={15} />
+              <span>例句朗读</span>
+            </div>
+            <div className='flex items-center justify-between text-sm'>
+              <span>发音口音</span>
+              <div className='join'>
+                {(
+                  [
+                    ['en-US', '美音'],
+                    ['en-GB', '英音'],
+                  ] as const satisfies ReadonlyArray<readonly [ReadestTtsAccent, string]>
+                ).map(([acc, label]) => (
+                  <button
+                    key={acc}
+                    type='button'
+                    className={`btn btn-xs join-item ${ttsPrefs.accent === acc ? 'btn-primary' : 'btn-ghost bg-base-100'}`}
+                    onClick={() => setTtsPrefs(setReadestTtsPrefs({ accent: acc }))}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className='flex items-center justify-between text-sm'>
+              <span>朗读语速</span>
+              <div className='join'>
+                {(
+                  [
+                    ['normal', '正常'],
+                    ['slow', '慢速'],
+                  ] as const satisfies ReadonlyArray<readonly [ReadestTtsSpeed, string]>
+                ).map(([spd, label]) => (
+                  <button
+                    key={spd}
+                    type='button'
+                    className={`btn btn-xs join-item ${ttsPrefs.speed === spd ? 'btn-primary' : 'btn-ghost bg-base-100'}`}
+                    onClick={() => setTtsPrefs(setReadestTtsPrefs({ speed: spd }))}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
 
           {/* Unified WordFlow Sync Server */}

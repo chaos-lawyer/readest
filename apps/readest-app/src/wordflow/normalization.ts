@@ -13,13 +13,52 @@ export function normalizeTerm(text?: string | null): string {
     .replace(/\s+/g, ' ');
 }
 
+const GENERAL_SLOT_TOKENS = new Set([
+  'sb',
+  'sb.',
+  'sth',
+  'sth.',
+  'somebody',
+  'something',
+  'someone',
+  'sb/sth',
+  'sth/sb',
+  '...',
+  '…',
+]);
+const POSSESSIVE_SLOT_TOKENS = new Set(["one's", "sb's", "sb.'s", "somebody's", "someone's"]);
+const REFLEXIVE_SLOT_TOKENS = new Set(['oneself']);
+const PHRASE_WORD_RE = /^[a-z0-9]+(?:'[a-z0-9]+)?(?:-[a-z0-9]+)*$/i;
+
+export type PhraseSlotKind = 'slot' | 'poss' | 'refl';
+
+export function getPhraseSlotKind(token?: string | null): PhraseSlotKind | null {
+  if (!token) return null;
+  const clean = normalizeTerm(token);
+  if (GENERAL_SLOT_TOKENS.has(clean)) return 'slot';
+  if (POSSESSIVE_SLOT_TOKENS.has(clean)) return 'poss';
+  if (REFLEXIVE_SLOT_TOKENS.has(clean)) return 'refl';
+  return null;
+}
+
 export function isEnglishPhrase(text?: string | null): boolean {
   if (!text) return false;
   const normalized = normalizeTerm(text);
   if (!normalized.includes(' ')) return false;
   const words = normalized.split(/\s+/);
   if (words.length < 2 || words.length > 9) return false;
-  return words.every((word) => /^[a-z0-9]+(?:'[a-z0-9]+)?(?:-[a-z0-9]+)*$/i.test(word));
+  let anchorCount = 0;
+  let hasClosedSlot = false;
+  for (const word of words) {
+    const slotKind = getPhraseSlotKind(word);
+    if (slotKind) {
+      if (slotKind === 'poss' || slotKind === 'refl') hasClosedSlot = true;
+      continue;
+    }
+    if (!PHRASE_WORD_RE.test(word)) return false;
+    anchorCount += 1;
+  }
+  return anchorCount >= 2 || (anchorCount >= 1 && hasClosedSlot);
 }
 
 export function isEnglishWord(text?: string | null): boolean {

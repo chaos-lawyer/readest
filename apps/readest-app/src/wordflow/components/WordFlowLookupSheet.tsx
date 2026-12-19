@@ -10,9 +10,15 @@ import { useSettingsStore } from '@/store/settingsStore';
 import { useThemeStore } from '@/store/themeStore';
 import { setSystemUIVisibility } from '@/utils/bridge';
 import { eventDispatcher } from '@/utils/event';
-import { lookupDictionary, normalizeDefinitionItems } from '../dictionary';
+import {
+  detectSentenceCollocations,
+  lookupDictionary,
+  normalizeDefinitionItems,
+  type CollocationSuggestion,
+} from '../dictionary';
 import { cancelHoverLookupClose, scheduleHoverLookupClose } from '../highlighter';
 import {
+  backfillEntryDictionary,
   findMatchingEntry,
   getContextsForEntry,
   getEntryByTerm,
@@ -23,10 +29,7 @@ import { allocationToEntrySenses, type AnkiAllocation } from '../syncServer';
 import {
   getReadestTtsPrefs,
   playReadestExampleTts,
-  setReadestTtsPrefs,
   stopReadestExampleTts,
-  type ReadestTtsAccent,
-  type ReadestTtsSpeed,
   type ReadestTtsState,
 } from '../ttsPlayer';
 import {
@@ -94,6 +97,14 @@ function formatSourceLabel(sourceTitle?: string, sourceUrl?: string, maxLen = 32
   return title.length > maxLen ? `${title.slice(0, maxLen - 1).trimEnd()}…` : title;
 }
 
+function hasEntryDictionaryInfo(entry: WordFlowEntry | null | undefined): boolean {
+  if (!entry) return false;
+  return Boolean(
+    String(entry.translation || '').trim() ||
+      normalizeDefinitionItems(entry.definitions).length > 0,
+  );
+}
+
 export const WordFlowLookupSheet: React.FC = () => {
   const { appService } = useEnv();
   const isDarkMode = useThemeStore((s) => s.isDarkMode);
@@ -101,6 +112,7 @@ export const WordFlowLookupSheet: React.FC = () => {
   const settings = useWordFlowStore((s) => s.settings);
   const entriesVersion = useWordFlowStore((s) => s.entriesVersion);
   const isPinned = useWordFlowStore((s) => s.isLookupPinned);
+  const openLookup = useWordFlowStore((s) => s.openLookup);
   const closeLookup = useWordFlowStore((s) => s.closeLookup);
   const setLookupPinned = useWordFlowStore((s) => s.setLookupPinned);
   const setLookupHovered = useWordFlowStore((s) => s.setLookupHovered);
@@ -119,11 +131,13 @@ export const WordFlowLookupSheet: React.FC = () => {
   const [senseTargetContextId, setSenseTargetContextId] = useState<string | undefined>(undefined);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState('');
-  const [ttsAccent, setTtsAccent] = useState<ReadestTtsAccent>(() => getReadestTtsPrefs().accent);
-  const [ttsSpeed, setTtsSpeed] = useState<ReadestTtsSpeed>(() => getReadestTtsPrefs().speed);
   const [ttsPlaybackKey, setTtsPlaybackKey] = useState<string | null>(null);
   const [ttsPlaybackState, setTtsPlaybackState] = useState<ReadestTtsState>('idle');
   const [ttsErrorMsg, setTtsErrorMsg] = useState('');
+  const [collocations, setCollocations] = useState<
+    Array<CollocationSuggestion & { savedEntry?: WordFlowEntry | null }>
+  >([]);
+  const [savingCollocTerm, setSavingCollocTerm] = useState<string | null>(null);
   const systemUITimersRef = useRef<number[]>([]);
 
   const clearSystemUITimers = useCallback(() => {
@@ -198,6 +212,8 @@ export const WordFlowLookupSheet: React.FC = () => {
     setSenseEditorOpen(false);
     setSenseTargetContextId(undefined);
     setSavedNotice('');
+    setCollocations([]);
+    setSavingCollocTerm(null);
 
     const lemmaEnabled =
       settings.lemmaMatchingEnabled !== false && !activeLookup.term.includes(' ');
@@ -235,23 +251,45 @@ export const WordFlowLookupSheet: React.FC = () => {
       const initialMatch = await findMatchingEntry(activeLookup.term, {
         lemmaMatchingEnabled: lemmaEnabled,
       });
-      await applyMatchedEntry(initialMatch);
       if (cancelled) return;
-      if (initialMatch.entry?.status === WF_STATUS.IGNORED) {
-        setLoading(false);
+      const localHasInfo = hasEntryDictionaryInfo(initialMatch.entry);
+      if (initialMatch.entry?.status === WF_STATUS.IGNORED && localHasInfo) {
+        await applyMatchedEntry(initialMatch);
+        if (!cancelled) setLoading(false);
         return;
       }
 
-      const result = await lookupDictionary(activeLookup.term, settings);
+      // Start network/cache dictionary lookup in parallel with local context loading
+      const lookupPromise = lookupDictionary(activeLookup.term, settings);
+      await applyMatchedEntry(initialMatch);
+      if (cancelled) return;
+      if (localHasInfo) {
+        // Local entry already has definitions/translation; reveal immediately without blocking
+        setLoading(false);
+      }
+
+      const result = await lookupPromise;
       if (cancelled) return;
       setDictResult(result);
 
+      let resolvedEntry = initialMatch.entry;
       if (lemmaEnabled && result.lemma && initialMatch.matchType !== 'exact') {
         const refinedMatch = await findMatchingEntry(activeLookup.term, {
           lemmaMatchingEnabled: true,
           dictLemmaHint: result.lemma,
         });
         await applyMatchedEntry(refinedMatch);
+        resolvedEntry = refinedMatch.entry;
+      }
+
+      if (
+        !cancelled &&
+        resolvedEntry &&
+        !hasEntryDictionaryInfo(resolvedEntry) &&
+        (result.translation || result.definitions.length > 0)
+      ) {
+        const backfilled = await backfillEntryDictionary(resolvedEntry.stableId, result);
+        if (!cancelled && backfilled) setEntry(backfilled);
       }
 
       if (!cancelled) setLoading(false);
@@ -263,6 +301,49 @@ export const WordFlowLookupSheet: React.FC = () => {
   }, [activeLookup, settings]);
 
   // Refresh saved contexts and sentence translation when background translation or save completes
+  useEffect(() => {
+    if (!activeLookup || editing || entry?.status === WF_STATUS.IGNORED) {
+      setCollocations([]);
+      return;
+    }
+    const activeSentence = (activeLookup.sentence || sentence || '').trim();
+    if (!activeSentence || !settings.syncServerEnabled || !settings.syncServerUrl?.trim()) {
+      setCollocations([]);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const items = await detectSentenceCollocations(
+        activeSentence,
+        activeLookup.term,
+        settings,
+        2,
+      );
+      if (cancelled || !items.length) {
+        if (!cancelled) setCollocations([]);
+        return;
+      }
+      const filtered: Array<CollocationSuggestion & { savedEntry?: WordFlowEntry | null }> = [];
+      for (const item of items) {
+        const dotless = item.normalizedTerm.replace(/\b(sb|sth)\./g, '$1');
+        const existing =
+          (await getEntryByTerm(item.normalizedTerm)) ||
+          (dotless !== item.normalizedTerm ? await getEntryByTerm(dotless) : null);
+        if (
+          existing &&
+          (existing.status === WF_STATUS.IGNORED || existing.status >= WF_STATUS.KNOWN)
+        ) {
+          continue;
+        }
+        filtered.push({ ...item, savedEntry: existing });
+      }
+      if (!cancelled) setCollocations(filtered);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeLookup, sentence, settings, entry?.status, editing, entriesVersion]);
+
   useEffect(() => {
     if (!entry || editing) return;
     let cancelled = false;
@@ -437,13 +518,72 @@ export const WordFlowLookupSheet: React.FC = () => {
     entry?.phonetics?.uk ||
     '';
 
+  const handleSelectCollocation = async (
+    item: CollocationSuggestion & { savedEntry?: WordFlowEntry | null },
+  ) => {
+    if (!activeLookup || saving || savingCollocTerm) return;
+    if (activeLookup.trigger === 'hover' && activeLookup.anchorRect) {
+      setLookupPinned(true);
+    }
+    if (item.savedEntry) {
+      openLookup({
+        ...activeLookup,
+        term: item.savedEntry.normalizedTerm,
+        displayForm: item.savedEntry.displayForm || item.canonicalTerm,
+        sentence: sentence || activeLookup.sentence,
+        trigger: 'click',
+      });
+      return;
+    }
+    setSavingCollocTerm(item.normalizedTerm);
+    try {
+      const saved = await saveWord({
+        term: item.canonicalTerm,
+        displayForm: item.canonicalTerm,
+        status: WF_STATUS.LEARNING,
+        dictionary: item.dictionary,
+        sentence: sentence || activeLookup.sentence,
+        bookTitle: activeLookup.bookTitle,
+        bookKey: activeLookup.bookKey,
+      });
+      openLookup({
+        ...activeLookup,
+        term: saved.normalizedTerm,
+        displayForm: saved.displayForm || item.canonicalTerm,
+        sentence: sentence || activeLookup.sentence,
+        trigger: 'click',
+      });
+    } finally {
+      setSavingCollocTerm(null);
+    }
+  };
+
+  const handleRetryDictionary = async () => {
+    if (!activeLookup || loading) return;
+    setLoading(true);
+    try {
+      const result = await lookupDictionary(activeLookup.term, settings);
+      setDictResult(result);
+      if (
+        entry &&
+        !hasEntryDictionaryInfo(entry) &&
+        (result.translation || result.definitions.length > 0)
+      ) {
+        const backfilled = await backfillEntryDictionary(entry.stableId, result);
+        if (backfilled) setEntry(backfilled);
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleSpeak = () => {
     if (ignored) return;
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     try {
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(activeLookup.displayForm || activeLookup.term);
-      utter.lang = ttsAccent;
+      utter.lang = getReadestTtsPrefs().accent;
       window.speechSynthesis.speak(utter);
     } catch {
       // Ignore speech synthesis errors on unsupported WebViews
@@ -464,12 +604,13 @@ export const WordFlowLookupSheet: React.FC = () => {
     }
     setTtsPlaybackKey(key);
     setTtsErrorMsg('');
+    const ttsPrefs = getReadestTtsPrefs();
     void playReadestExampleTts({
       text: targetText,
       contextStableId,
       settings,
-      accent: ttsAccent,
-      speed: ttsSpeed,
+      accent: ttsPrefs.accent,
+      speed: ttsPrefs.speed,
       onStateChange: (nextState, errMsg) => {
         setTtsPlaybackState(nextState);
         if (nextState === 'idle') {
@@ -529,43 +670,6 @@ export const WordFlowLookupSheet: React.FC = () => {
       </button>
     );
   };
-
-  const renderTtsPrefsControls = () => (
-    <div className='wf-lookup-tts-prefs'>
-      <div className='wf-lookup-seg'>
-        {(['en-US', 'en-GB'] as const).map((acc) => (
-          <button
-            key={acc}
-            type='button'
-            onClick={(e) => {
-              e.stopPropagation();
-              const next = setReadestTtsPrefs({ accent: acc });
-              setTtsAccent(next.accent);
-            }}
-            className={`wf-lookup-seg-btn ${ttsAccent === acc ? 'is-active' : ''}`}
-          >
-            {acc === 'en-US' ? '美音' : '英音'}
-          </button>
-        ))}
-      </div>
-      <div className='wf-lookup-seg'>
-        {(['normal', 'slow'] as const).map((spd) => (
-          <button
-            key={spd}
-            type='button'
-            onClick={(e) => {
-              e.stopPropagation();
-              const next = setReadestTtsPrefs({ speed: spd });
-              setTtsSpeed(next.speed);
-            }}
-            className={`wf-lookup-seg-btn ${ttsSpeed === spd ? 'is-active' : ''}`}
-          >
-            {spd === 'normal' ? '正常' : '慢速'}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
 
   const isHoverPopover = Boolean(activeLookup.trigger === 'hover' && activeLookup.anchorRect);
 
@@ -754,7 +858,15 @@ export const WordFlowLookupSheet: React.FC = () => {
               )}
               {!loading && !translation && definitions.length === 0 && !customDef && (
                 <div className='wf-lookup-empty'>
-                  暂未查询到释义，可点击右上角铅笔图标填写自定义释义。
+                  <span>暂未查询到释义，可点击右上角铅笔图标填写自定义释义。</span>
+                  <button
+                    type='button'
+                    className='wf-lookup-retry-dict-btn'
+                    onClick={() => void handleRetryDictionary()}
+                  >
+                    <RotateCw size={11} />
+                    <span>重新查词</span>
+                  </button>
                 </div>
               )}
             </>
@@ -766,6 +878,42 @@ export const WordFlowLookupSheet: React.FC = () => {
           <div className='wf-lookup-note'>
             <span className='wf-lookup-note-label'>自定义释义</span>
             <div>{customDef}</div>
+          </div>
+        )}
+
+        {/* Contextual collocation recommendations */}
+        {!ignored && !editing && collocations.length > 0 && (
+          <div className='wf-lookup-collocations'>
+            {collocations.map((item) => {
+              const isBusy = savingCollocTerm === item.normalizedTerm;
+              const isAlreadySaved = Boolean(item.savedEntry);
+              return (
+                <div key={item.normalizedTerm} className='wf-lookup-colloc-item'>
+                  <div className='wf-lookup-colloc-main'>
+                    <span className='wf-lookup-colloc-badge'>句中搭配</span>
+                    <strong className='wf-lookup-colloc-term'>{item.canonicalTerm}</strong>
+                    {item.meaning && (
+                      <span className='wf-lookup-colloc-meaning' title={item.meaning}>
+                        {item.meaning}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type='button'
+                    disabled={Boolean(savingCollocTerm) || saving}
+                    className='wf-lookup-colloc-btn'
+                    title={
+                      isAlreadySaved
+                        ? '切换到已收录的搭配词条'
+                        : '按规范搭配形式一键收录并绑定当前例句'
+                    }
+                    onClick={() => void handleSelectCollocation(item)}
+                  >
+                    {isBusy ? '收录中…' : isAlreadySaved ? '查看搭配' : '一键收录'}
+                  </button>
+                </div>
+              );
+            })}
           </div>
         )}
 
@@ -838,10 +986,7 @@ export const WordFlowLookupSheet: React.FC = () => {
                       </button>
                     )}
                   </div>
-                  <div className='flex items-center gap-1.5'>
-                    {renderTtsPrefsControls()}
-                    {renderTtsPlayButton('current', sentence, matchedSaved?.stableId)}
-                  </div>
+                  {renderTtsPlayButton('current', sentence, matchedSaved?.stableId)}
                 </div>
                 <div className='wf-lookup-sentence'>
                   {sentence}
@@ -880,7 +1025,6 @@ export const WordFlowLookupSheet: React.FC = () => {
                   <span className='wf-lookup-section-label'>
                     已保存例句 ({historicalContexts.length})
                   </span>
-                  {!sentence && renderTtsPrefsControls()}
                 </div>
                 <div className='wf-lookup-history-list'>
                   {historicalContexts.map((ctx) => {

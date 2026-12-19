@@ -249,9 +249,9 @@ export function attachWordFlowToDocument(
       if (latestState.isLookupPinned) return;
 
       const meta = attachedDocs.get(doc);
-      const displayForm =
-        getPhraseOccurrence(wordEl)?.displayForm ?? (wordEl.textContent || term).trim();
-      const sentence = extractSentenceFromNode(wordEl, displayForm);
+      const occ = getPhraseOccurrence(wordEl);
+      const displayForm = occ?.displayForm ?? (wordEl.textContent || term).trim();
+      const sentence = extractSentenceFromNode(wordEl, occ?.surfaceText ?? displayForm);
       const anchorRect = computeViewportAnchorRect(doc, wordEl);
 
       latestState.openLookup({
@@ -304,9 +304,9 @@ export function attachWordFlowToDocument(
     cancelHoverLookupClose();
 
     const meta = attachedDocs.get(doc);
-    const displayForm =
-      getPhraseOccurrence(wordEl)?.displayForm ?? (wordEl.textContent || term).trim();
-    const sentence = extractSentenceFromNode(wordEl, displayForm);
+    const occ = getPhraseOccurrence(wordEl);
+    const displayForm = occ?.displayForm ?? (wordEl.textContent || term).trim();
+    const sentence = extractSentenceFromNode(wordEl, occ?.surfaceText ?? displayForm);
 
     wfState.openLookup({
       term,
