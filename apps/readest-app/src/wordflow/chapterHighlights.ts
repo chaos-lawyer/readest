@@ -1,7 +1,7 @@
 import type { PhraseIndex } from './phraseIndex';
 import { normalizeTerm } from './normalization';
 import { matchPhrases } from './phraseMatcher';
-import { resolveTermStatus, useWordFlowStore } from './store';
+import { hasTermSenseHint, resolveTermStatus, useWordFlowStore } from './store';
 
 export const WORD_CLASS = 'wf-word';
 const MAX_TEXT_NODES_PER_SECTION = 4000;
@@ -313,7 +313,8 @@ function restoreChapterRanges(saved: ReturnType<typeof saveChapterRanges>): void
 }
 
 export function updateChapterHighlights(doc: Document, hooks: ChapterRangeHooks): void {
-  const { settings, statusMap, lemmaStatusMap, phraseIndex } = useWordFlowStore.getState();
+  const { settings, statusMap, lemmaStatusMap, senseHintSet, lemmaSenseHintSet, phraseIndex } =
+    useWordFlowStore.getState();
   if (!settings.enabled) return;
 
   let chapter = chapters.get(doc);
@@ -362,15 +363,31 @@ export function updateChapterHighlights(doc: Document, hooks: ChapterRangeHooks)
         if (node.nodeType !== Node.ELEMENT_NODE) continue;
         const span = node as HTMLElement;
         const term = span.dataset['wfTerm']!;
-        const status = String(
-          resolveTermStatus(
+        const statusNum = resolveTermStatus(
+          term,
+          statusMap,
+          lemmaStatusMap,
+          settings.lemmaMatchingEnabled !== false,
+        );
+        const status = String(statusNum);
+        if (span.dataset['wfStatus'] !== status) span.dataset['wfStatus'] = status;
+        const senseHint =
+          !span.dataset['wfPhrase'] &&
+          statusNum === 4 &&
+          hasTermSenseHint(
             term,
             statusMap,
-            lemmaStatusMap,
+            senseHintSet,
+            lemmaSenseHintSet,
             settings.lemmaMatchingEnabled !== false,
-          ),
-        );
-        if (span.dataset['wfStatus'] !== status) span.dataset['wfStatus'] = status;
+          )
+            ? '1'
+            : '';
+        if (senseHint) {
+          if (span.dataset['wfSenseHint'] !== '1') span.dataset['wfSenseHint'] = '1';
+        } else if (span.dataset['wfSenseHint']) {
+          delete span.dataset['wfSenseHint'];
+        }
       }
     }
   }

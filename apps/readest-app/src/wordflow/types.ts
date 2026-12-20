@@ -40,6 +40,7 @@ export interface WordFlowAnkiSense {
   meaning: string;
   contextStableIds: string[];
   paused?: boolean;
+  mastered?: boolean;
 }
 
 export interface WordFlowEntry {

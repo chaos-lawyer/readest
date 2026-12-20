@@ -105,7 +105,13 @@ async function fetchWithTimeout(
 
 export interface AnkiAllocation {
   revision: string;
-  senses: { stableId: string; meaning: string; paused?: boolean }[];
+  senses: {
+    stableId: string;
+    meaning: string;
+    version?: string;
+    paused?: boolean;
+    mastered?: boolean;
+  }[];
   assignments: Record<string, string>;
   unassignedContextIds: string[];
 }
@@ -127,6 +133,7 @@ export function sanitizeAnkiSenses(raw: unknown): WordFlowAnkiSense[] | undefine
       meaning,
       contextStableIds,
       paused: Boolean(rec['paused']),
+      mastered: Boolean(rec['mastered']),
     });
   }
   return out;
@@ -147,7 +154,258 @@ export function allocationToEntrySenses(allocation: AnkiAllocation): WordFlowAnk
       meaning: sense.meaning,
       contextStableIds: contextsBySense.get(sense.stableId) || [],
       paused: Boolean(sense.paused),
+      mastered: Boolean(sense.mastered),
     }));
+}
+
+export interface EntryMediaItem {
+  stableId: string;
+  entryStableId: string;
+  mimeType: string;
+  filename: string;
+  dataBase64: string;
+  sizeBytes?: number;
+  createdAt?: number;
+}
+
+const ENTRY_MEDIA_CACHE_MAX = 80;
+const entryMediaCache = new Map<string, EntryMediaItem[]>();
+
+export function getCachedEntryMedia(entryStableId: string): EntryMediaItem[] | undefined {
+  const hit = entryMediaCache.get(entryStableId);
+  if (!hit) return undefined;
+  entryMediaCache.delete(entryStableId);
+  entryMediaCache.set(entryStableId, hit);
+  return hit;
+}
+
+function setCachedEntryMedia(entryStableId: string, items: EntryMediaItem[]): void {
+  if (entryMediaCache.has(entryStableId)) {
+    entryMediaCache.delete(entryStableId);
+  } else if (entryMediaCache.size >= ENTRY_MEDIA_CACHE_MAX) {
+    const oldest = entryMediaCache.keys().next().value;
+    if (oldest !== undefined) entryMediaCache.delete(oldest);
+  }
+  entryMediaCache.set(entryStableId, items);
+}
+
+export function clearEntryMediaCache(entryStableId?: string): void {
+  if (entryStableId) entryMediaCache.delete(entryStableId);
+  else entryMediaCache.clear();
+}
+
+export async function fetchEntryMedia(
+  settings: WordFlowSettings,
+  entryStableId: string,
+): Promise<{ ok: boolean; items: EntryMediaItem[]; message?: string }> {
+  const baseUrl = normalizeSyncServerUrl(settings.syncServerUrl);
+  if (!baseUrl || !settings.syncServerEnabled || !entryStableId) {
+    return { ok: false, items: [] };
+  }
+  try {
+    const res = await fetchWithTimeout(
+      `${baseUrl}/v1/vocab/entries/${encodeURIComponent(entryStableId)}?includeMedia=true`,
+      {
+        method: 'GET',
+        headers: buildSyncServerHeaders({
+          apiToken: settings.syncServerApiToken,
+          basicAuthUser: settings.syncServerBasicAuthUser,
+          basicAuthPass: settings.syncServerBasicAuthPass,
+        }),
+      },
+      12000,
+    );
+    if (!res.ok) {
+      return { ok: false, items: getCachedEntryMedia(entryStableId) || [] };
+    }
+    const data = await res.json().catch(() => ({}));
+    const rawMedia = Array.isArray(data?.entry?.media) ? data.entry.media : [];
+    const items: EntryMediaItem[] = rawMedia
+      .filter(
+        (m: Record<string, unknown>) =>
+          m && typeof m['stableId'] === 'string' && typeof m['dataBase64'] === 'string',
+      )
+      .map((m: Record<string, unknown>) => ({
+        stableId: String(m['stableId']),
+        entryStableId: String(m['entryStableId'] || entryStableId),
+        mimeType: String(m['mimeType'] || 'image/jpeg'),
+        filename: String(m['filename'] || 'image'),
+        dataBase64: String(m['dataBase64']),
+        sizeBytes: typeof m['sizeBytes'] === 'number' ? m['sizeBytes'] : undefined,
+        createdAt: typeof m['createdAt'] === 'number' ? m['createdAt'] : undefined,
+      }));
+    setCachedEntryMedia(entryStableId, items);
+    return { ok: true, items };
+  } catch (err) {
+    return {
+      ok: false,
+      items: getCachedEntryMedia(entryStableId) || [],
+      message: err instanceof Error ? err.message : '加载配图失败',
+    };
+  }
+}
+
+export async function uploadEntryMedia(
+  settings: WordFlowSettings,
+  entryStableId: string,
+  payload: { mimeType: string; filename: string; dataBase64: string },
+): Promise<{ ok: boolean; media?: EntryMediaItem; status?: number; message?: string }> {
+  const baseUrl = normalizeSyncServerUrl(settings.syncServerUrl);
+  if (!baseUrl || !settings.syncServerEnabled) {
+    return { ok: false, message: '请先启用 WordFlow Sync' };
+  }
+  const doUpload = async () =>
+    fetchWithTimeout(
+      `${baseUrl}/v1/vocab/entries/${encodeURIComponent(entryStableId)}/media`,
+      {
+        method: 'POST',
+        headers: {
+          ...buildSyncServerHeaders({
+            apiToken: settings.syncServerApiToken,
+            basicAuthUser: settings.syncServerBasicAuthUser,
+            basicAuthPass: settings.syncServerBasicAuthPass,
+          }),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      },
+      25000,
+    );
+
+  try {
+    let res = await doUpload();
+    if (res.status === 404) {
+      // Entry might only exist locally yet; push once then retry upload
+      await syncWithServer({
+        url: baseUrl,
+        apiToken: settings.syncServerApiToken || '',
+        basicAuthUser: settings.syncServerBasicAuthUser || '',
+        basicAuthPass: settings.syncServerBasicAuthPass || '',
+      }).catch(() => undefined);
+      res = await doUpload();
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data?.ok !== true || !data?.media) {
+      return {
+        ok: false,
+        status: res.status,
+        message: data?.detail?.message || data?.detail || `上传配图失败（HTTP ${res.status}）`,
+      };
+    }
+    const m = data.media as Record<string, unknown>;
+    const media: EntryMediaItem = {
+      stableId: String(m['stableId']),
+      entryStableId: String(m['entryStableId'] || entryStableId),
+      mimeType: String(m['mimeType'] || payload.mimeType),
+      filename: String(m['filename'] || payload.filename),
+      dataBase64: String(m['dataBase64'] || payload.dataBase64),
+      sizeBytes: typeof m['sizeBytes'] === 'number' ? m['sizeBytes'] : undefined,
+      createdAt: typeof m['createdAt'] === 'number' ? m['createdAt'] : undefined,
+    };
+    const prev = getCachedEntryMedia(entryStableId) || [];
+    setCachedEntryMedia(entryStableId, [
+      media,
+      ...prev.filter((x) => x.stableId !== media.stableId),
+    ]);
+    return { ok: true, media };
+  } catch (err) {
+    return { ok: false, message: err instanceof Error ? err.message : '上传配图失败' };
+  }
+}
+
+export async function deleteEntryMedia(
+  settings: WordFlowSettings,
+  entryStableId: string,
+  mediaStableId: string,
+): Promise<{ ok: boolean; message?: string }> {
+  const baseUrl = normalizeSyncServerUrl(settings.syncServerUrl);
+  if (!baseUrl || !settings.syncServerEnabled) {
+    return { ok: false, message: '请先启用 WordFlow Sync' };
+  }
+  try {
+    const res = await fetchWithTimeout(
+      `${baseUrl}/v1/vocab/media/${encodeURIComponent(mediaStableId)}`,
+      {
+        method: 'DELETE',
+        headers: buildSyncServerHeaders({
+          apiToken: settings.syncServerApiToken,
+          basicAuthUser: settings.syncServerBasicAuthUser,
+          basicAuthPass: settings.syncServerBasicAuthPass,
+        }),
+      },
+      12000,
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data?.ok !== true) {
+      return {
+        ok: false,
+        message: data?.detail?.message || data?.detail || `删除配图失败（HTTP ${res.status}）`,
+      };
+    }
+    const prev = getCachedEntryMedia(entryStableId) || [];
+    setCachedEntryMedia(
+      entryStableId,
+      prev.filter((x) => x.stableId !== mediaStableId),
+    );
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, message: err instanceof Error ? err.message : '删除配图失败' };
+  }
+}
+
+export async function toggleAnkiSenseMastered(
+  settings: WordFlowSettings,
+  entryStableId: string,
+  senseStableId: string,
+  mastered: boolean,
+  normalizedTerm?: string,
+): Promise<AnkiAllocationResult> {
+  const baseUrl = normalizeSyncServerUrl(settings.syncServerUrl);
+  if (!baseUrl) return { code: 'missing_url', message: '未配置 Sync 服务器地址' };
+  const headers = {
+    ...buildSyncServerHeaders({
+      apiToken: settings.syncServerApiToken,
+      basicAuthUser: settings.syncServerBasicAuthUser,
+      basicAuthPass: settings.syncServerBasicAuthPass,
+    }),
+    'Content-Type': 'application/json',
+  };
+  const query = normalizedTerm ? `?term=${encodeURIComponent(normalizedTerm)}` : '';
+  const listRes = await fetchWithTimeout(
+    `${baseUrl}/v1/vocab/entries/${encodeURIComponent(entryStableId)}/anki-assignments${query}`,
+    { method: 'GET', headers },
+    15000,
+  );
+  const listData = await listRes.json().catch(() => ({}));
+  if (!listRes.ok || listData?.ok !== true) {
+    return {
+      code: listData?.detail?.code || 'sense_fetch_failed',
+      message: listData?.detail?.message || `获取义项失败（HTTP ${listRes.status}）`,
+    };
+  }
+  const targetSense = (listData.allocation?.senses || []).find(
+    (s: { stableId?: string }) => s?.stableId === senseStableId,
+  );
+  if (!targetSense?.version) {
+    return { code: 'sense_not_found', message: '未找到该特别义项' };
+  }
+  const patchRes = await fetchWithTimeout(
+    `${baseUrl}/v1/vocab/entries/${encodeURIComponent(entryStableId)}/anki-senses/${encodeURIComponent(senseStableId)}`,
+    {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ version: targetSense.version, mastered }),
+    },
+    15000,
+  );
+  const patchData = await patchRes.json().catch(() => ({}));
+  if (patchRes.ok && patchData?.ok === true && patchData.allocation) {
+    return { allocation: patchData.allocation as AnkiAllocation };
+  }
+  return {
+    code: patchData?.detail?.code || 'sense_update_failed',
+    message: patchData?.detail?.message || `更新义项状态失败（HTTP ${patchRes.status}）`,
+  };
 }
 
 type AnkiAssignment = {

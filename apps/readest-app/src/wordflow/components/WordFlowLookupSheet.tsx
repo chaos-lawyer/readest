@@ -1,6 +1,17 @@
 'use client';
 
-import { Check, Loader2, Pencil, Pin, RotateCw, Square, Volume2, X } from 'lucide-react';
+import {
+  Check,
+  ImagePlus,
+  Loader2,
+  Pencil,
+  Pin,
+  RotateCw,
+  Square,
+  Trash2,
+  Volume2,
+  X,
+} from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import './WordFlowLookupSheet.css';
 import { WordFlowSenseEditor } from './WordFlowSenseEditor';
@@ -26,7 +37,16 @@ import {
   updateEntryAnkiSenses,
 } from '../storage';
 import { useWordFlowStore } from '../store';
-import { allocationToEntrySenses, type AnkiAllocation } from '../syncServer';
+import {
+  allocationToEntrySenses,
+  deleteEntryMedia,
+  fetchEntryMedia,
+  getCachedEntryMedia,
+  toggleAnkiSenseMastered,
+  uploadEntryMedia,
+  type AnkiAllocation,
+  type EntryMediaItem,
+} from '../syncServer';
 import {
   getReadestTtsPrefs,
   playReadestExampleTts,
@@ -128,6 +148,7 @@ export const WordFlowLookupSheet: React.FC = () => {
   const settings = useWordFlowStore((s) => s.settings);
   const entriesVersion = useWordFlowStore((s) => s.entriesVersion);
   const isPinned = useWordFlowStore((s) => s.isLookupPinned);
+  const refreshEntries = useWordFlowStore((s) => s.refreshEntries);
   const closeLookup = useWordFlowStore((s) => s.closeLookup);
   const setLookupPinned = useWordFlowStore((s) => s.setLookupPinned);
   const setLookupHovered = useWordFlowStore((s) => s.setLookupHovered);
@@ -154,6 +175,12 @@ export const WordFlowLookupSheet: React.FC = () => {
   const [collocations, setCollocations] = useState<
     Array<CollocationSuggestion & { savedEntry?: WordFlowEntry | null }>
   >([]);
+  const [mediaItems, setMediaItems] = useState<EntryMediaItem[]>([]);
+  const [mediaBusy, setMediaBusy] = useState(false);
+  const [mediaError, setMediaError] = useState('');
+  const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const replaceMediaIdRef = useRef<string | null>(null);
   const systemUITimersRef = useRef<number[]>([]);
 
   const clearSystemUITimers = useCallback(() => {
@@ -454,6 +481,162 @@ export const WordFlowLookupSheet: React.FC = () => {
     };
   }, [entriesVersion, entry, sentence, editing]);
 
+  // Fetch entry media from Sync Server when viewing a saved, non-ignored entry
+  useEffect(() => {
+    const entryId = entry?.stableId;
+    if (
+      !entryId ||
+      entry?.status === WF_STATUS.IGNORED ||
+      !settings.syncServerEnabled ||
+      !settings.syncServerUrl?.trim()
+    ) {
+      setMediaItems([]);
+      setMediaError('');
+      return;
+    }
+    const cached = getCachedEntryMedia(entryId);
+    if (cached) {
+      setMediaItems(cached);
+    } else {
+      setMediaItems([]);
+    }
+    setMediaError('');
+    let cancelled = false;
+    void (async () => {
+      const res = await fetchEntryMedia(settings, entryId);
+      if (!cancelled && res.ok) {
+        setMediaItems(res.items);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [entry?.stableId, entry?.status, settings]);
+
+  const readFileAsBase64 = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const raw = String(reader.result || '');
+        const comma = raw.indexOf(',');
+        resolve(comma >= 0 ? raw.slice(comma + 1) : raw);
+      };
+      reader.onerror = () => reject(new Error('读取图片失败'));
+      reader.readAsDataURL(file);
+    });
+
+  const handleUploadImageFile = useCallback(
+    async (file: File, replaceMediaId?: string | null) => {
+      if (!activeLookup || !viewTarget || mediaBusy) return;
+      if (!settings.syncServerEnabled || !settings.syncServerUrl?.trim()) {
+        setMediaError('请先在设置中启用 WordFlow Sync');
+        return;
+      }
+      const allowedTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+      const mimeType = allowedTypes.includes(file.type) ? file.type : 'image/jpeg';
+      if (file.size > 8 * 1024 * 1024) {
+        setMediaError('图片不能超过 8MB');
+        return;
+      }
+      if (activeLookup.trigger === 'hover' && activeLookup.anchorRect) {
+        setLookupPinned(true);
+      }
+      setMediaBusy(true);
+      setMediaError('');
+      try {
+        let targetEntry = entry;
+        if (!targetEntry?.stableId) {
+          targetEntry = await saveWord({
+            term: viewTarget.term,
+            displayForm: viewTarget.displayForm,
+            status: WF_STATUS.LEARNING,
+            customDefinition: customDef,
+            dictionary: dictResult,
+            sentence: sentence || activeLookup.sentence,
+            bookTitle: activeLookup.bookTitle,
+            bookKey: activeLookup.bookKey,
+            dictLemmaHint: dictResult?.lemma || '',
+          });
+          setEntry(targetEntry);
+        }
+        const dataBase64 = await readFileAsBase64(file);
+        const filename = (file.name || `${viewTarget.term}.jpg`).slice(0, 120);
+        const uploaded = await uploadEntryMedia(settings, targetEntry.stableId, {
+          mimeType,
+          filename,
+          dataBase64,
+        });
+        if (!uploaded.ok || !uploaded.media) {
+          setMediaError(uploaded.message || '上传配图失败');
+          return;
+        }
+        if (replaceMediaId && replaceMediaId !== uploaded.media.stableId) {
+          await deleteEntryMedia(settings, targetEntry.stableId, replaceMediaId).catch(
+            () => undefined,
+          );
+        }
+        setMediaItems((prev) => [
+          uploaded.media!,
+          ...prev.filter(
+            (m) => m.stableId !== uploaded.media!.stableId && m.stableId !== replaceMediaId,
+          ),
+        ]);
+        setSavedNotice(replaceMediaId ? '已替换配图' : '已上传配图');
+      } catch (err) {
+        setMediaError(err instanceof Error ? err.message : '上传配图失败');
+      } finally {
+        setMediaBusy(false);
+        replaceMediaIdRef.current = null;
+      }
+    },
+    [
+      activeLookup,
+      viewTarget,
+      mediaBusy,
+      settings,
+      entry,
+      saveWord,
+      customDef,
+      dictResult,
+      sentence,
+      setLookupPinned,
+    ],
+  );
+
+  const handleDeleteMedia = useCallback(
+    async (mediaStableId: string) => {
+      if (!entry?.stableId || mediaBusy) return;
+      setMediaBusy(true);
+      setMediaError('');
+      try {
+        const res = await deleteEntryMedia(settings, entry.stableId, mediaStableId);
+        if (!res.ok) {
+          setMediaError(res.message || '删除配图失败');
+          return;
+        }
+        setMediaItems((prev) => prev.filter((m) => m.stableId !== mediaStableId));
+        setSavedNotice('已删除配图');
+      } finally {
+        setMediaBusy(false);
+      }
+    },
+    [entry?.stableId, mediaBusy, settings],
+  );
+
+  const triggerImagePicker = useCallback(
+    (replaceMediaId: string | null = null) => {
+      if (activeLookup?.trigger === 'hover' && activeLookup.anchorRect) {
+        setLookupPinned(true);
+      }
+      replaceMediaIdRef.current = replaceMediaId;
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+        fileInputRef.current.click();
+      }
+    },
+    [activeLookup, setLookupPinned],
+  );
+
   const handleNavigateBack = useCallback(() => {
     if (navStack.length === 0) return;
     const prev = navStack[navStack.length - 1];
@@ -578,7 +761,9 @@ export const WordFlowLookupSheet: React.FC = () => {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopImmediatePropagation();
-        if (navStack.length > 0) {
+        if (lightboxSrc) {
+          setLightboxSrc(null);
+        } else if (navStack.length > 0) {
           handleNavigateBack();
         } else {
           handleCloseLookup();
@@ -634,7 +819,14 @@ export const WordFlowLookupSheet: React.FC = () => {
       eventDispatcher.offSync('iframe-page-turn-keydown', onIframeKeyDown);
       eventDispatcher.offSync('iframe-shortcut-keydown', onIframeKeyDown);
     };
-  }, [activeLookup, navStack.length, handleNavigateBack, handleCloseLookup, handleSave]);
+  }, [
+    activeLookup,
+    lightboxSrc,
+    navStack.length,
+    handleNavigateBack,
+    handleCloseLookup,
+    handleSave,
+  ]);
 
   if (!activeLookup) return null;
 
@@ -846,6 +1038,21 @@ export const WordFlowLookupSheet: React.FC = () => {
         isHoverPopover ? `is-popover ${isPinned ? 'is-pinned' : ''}` : 'is-sheet'
       }`}
       onClick={(e) => e.stopPropagation()}
+      onPaste={(e) => {
+        if (ignored || !settings.syncServerEnabled || !settings.syncServerUrl?.trim()) return;
+        const items = e.clipboardData?.items;
+        if (!items) return;
+        for (const item of Array.from(items)) {
+          if (item.type.startsWith('image/')) {
+            const file = item.getAsFile();
+            if (file) {
+              e.preventDefault();
+              void handleUploadImageFile(file, null);
+              return;
+            }
+          }
+        }
+      }}
       onMouseEnter={() => {
         if (!isHoverPopover) return;
         cancelHoverLookupClose();
@@ -941,6 +1148,22 @@ export const WordFlowLookupSheet: React.FC = () => {
                 <Pin size={14} />
               </button>
             )}
+            {!ignored && settings.syncServerEnabled && settings.syncServerUrl?.trim() && (
+              <button
+                type='button'
+                disabled={mediaBusy}
+                className='wf-lookup-icon-btn is-quiet'
+                onClick={() => triggerImagePicker(null)}
+                title='添加配图（也支持直接粘贴图片）'
+                aria-label='添加配图'
+              >
+                {mediaBusy ? (
+                  <Loader2 size={14} className='animate-spin' />
+                ) : (
+                  <ImagePlus size={14} />
+                )}
+              </button>
+            )}
             <button
               type='button'
               className={`wf-lookup-icon-btn ${editing ? 'is-active' : 'is-quiet'}`}
@@ -1026,6 +1249,67 @@ export const WordFlowLookupSheet: React.FC = () => {
           </div>
         )}
 
+        {/* Hidden image file input */}
+        <input
+          ref={fileInputRef}
+          type='file'
+          accept='image/png,image/jpeg,image/webp,image/gif'
+          hidden
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) {
+              void handleUploadImageFile(file, replaceMediaIdRef.current);
+            }
+          }}
+        />
+
+        {/* Entry media images */}
+        {!ignored && !editing && (mediaItems.length > 0 || mediaError) && (
+          <div className='wf-lookup-media-section'>
+            {mediaItems.length > 0 && (
+              <div className='wf-lookup-media-grid'>
+                {mediaItems.map((m) => {
+                  const src = `data:${m.mimeType};base64,${m.dataBase64}`;
+                  return (
+                    <div key={m.stableId} className='wf-lookup-media-card'>
+                      <img
+                        src={src}
+                        alt={m.filename || viewTarget?.displayForm || '词条配图'}
+                        className='wf-lookup-media-img'
+                        onClick={() => setLightboxSrc(src)}
+                      />
+                      {settings.syncServerEnabled && settings.syncServerUrl?.trim() && (
+                        <div className='wf-lookup-media-overlay'>
+                          <button
+                            type='button'
+                            disabled={mediaBusy}
+                            className='wf-lookup-media-btn'
+                            title='替换配图'
+                            onClick={() => triggerImagePicker(m.stableId)}
+                          >
+                            替换
+                          </button>
+                          <button
+                            type='button'
+                            disabled={mediaBusy}
+                            className='wf-lookup-media-btn is-danger'
+                            title='删除配图'
+                            aria-label='删除配图'
+                            onClick={() => void handleDeleteMedia(m.stableId)}
+                          >
+                            <Trash2 size={11} />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {mediaError && <div className='wf-lookup-media-error'>{mediaError}</div>}
+          </div>
+        )}
+
         {/* Contextual collocation recommendations */}
         {!editing && collocations.length > 0 && (
           <div className='wf-lookup-collocations'>
@@ -1079,19 +1363,46 @@ export const WordFlowLookupSheet: React.FC = () => {
                 <button
                   key={sense.stableId}
                   type='button'
-                  className={`wf-lookup-sense-chip ${sense.paused ? 'is-paused' : ''}`}
+                  className={`wf-lookup-sense-chip ${
+                    sense.paused ? 'is-paused' : sense.mastered ? 'is-mastered' : ''
+                  }`}
                   title={
                     settings.syncServerEnabled && settings.syncServerUrl
-                      ? '点击调整该义项例句分配'
+                      ? sense.mastered
+                        ? '已掌握 · 点击恢复学习'
+                        : '学习中 · 点击标记为已掌握'
                       : sense.meaning
                   }
-                  disabled={!settings.syncServerEnabled || !settings.syncServerUrl}
-                  onClick={() => {
-                    setSenseTargetContextId(sense.contextStableIds[0]);
-                    setSenseEditorOpen(true);
+                  disabled={!settings.syncServerEnabled || !settings.syncServerUrl || saving}
+                  onClick={async () => {
+                    if (!entry?.stableId) return;
                     if (isHoverPopover) setLookupPinned(true);
+                    setSaving(true);
+                    try {
+                      const res = await toggleAnkiSenseMastered(
+                        settings,
+                        entry.stableId,
+                        sense.stableId,
+                        !sense.mastered,
+                        entry.normalizedTerm,
+                      );
+                      if (res.allocation) {
+                        const nextSenses = allocationToEntrySenses(res.allocation);
+                        await updateEntryAnkiSenses(entry.stableId, nextSenses);
+                        setEntry((cur) => (cur ? { ...cur, ankiSenses: nextSenses } : cur));
+                        void refreshEntries();
+                        setSavedNotice(
+                          !sense.mastered
+                            ? `已掌握特别义项「${sense.meaning}」`
+                            : `已恢复学习「${sense.meaning}」`,
+                        );
+                      }
+                    } finally {
+                      setSaving(false);
+                    }
                   }}
                 >
+                  {sense.mastered ? '✓ ' : !sense.paused ? '● ' : ''}
                   {sense.meaning}
                 </button>
               ))}
@@ -1270,6 +1581,64 @@ export const WordFlowLookupSheet: React.FC = () => {
                 />
               </div>
             )}
+            {!ignored && settings.syncServerEnabled && settings.syncServerUrl?.trim() && (
+              <div className='wf-lookup-field'>
+                <label>配图</label>
+                <div className='wf-lookup-media-upload-row'>
+                  <button
+                    type='button'
+                    disabled={mediaBusy}
+                    className='wf-lookup-media-upload-btn'
+                    onClick={() => triggerImagePicker(mediaItems[0]?.stableId || null)}
+                  >
+                    {mediaBusy ? (
+                      <Loader2 size={13} className='animate-spin' />
+                    ) : (
+                      <ImagePlus size={13} />
+                    )}
+                    <span>{mediaItems.length > 0 ? '替换配图' : '上传配图'}</span>
+                  </button>
+                  <span className='wf-lookup-media-hint'>支持 JPG/PNG/WebP/GIF 或直接粘贴</span>
+                </div>
+                {mediaItems.length > 0 && (
+                  <div className='wf-lookup-media-grid'>
+                    {mediaItems.map((m) => {
+                      const src = `data:${m.mimeType};base64,${m.dataBase64}`;
+                      return (
+                        <div key={m.stableId} className='wf-lookup-media-card'>
+                          <img
+                            src={src}
+                            alt={m.filename || '词条配图'}
+                            className='wf-lookup-media-img'
+                            onClick={() => setLightboxSrc(src)}
+                          />
+                          <div className='wf-lookup-media-overlay'>
+                            <button
+                              type='button'
+                              disabled={mediaBusy}
+                              className='wf-lookup-media-btn'
+                              onClick={() => triggerImagePicker(m.stableId)}
+                            >
+                              替换
+                            </button>
+                            <button
+                              type='button'
+                              disabled={mediaBusy}
+                              className='wf-lookup-media-btn is-danger'
+                              aria-label='删除配图'
+                              onClick={() => void handleDeleteMedia(m.stableId)}
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                {mediaError && <div className='wf-lookup-media-error'>{mediaError}</div>}
+              </div>
+            )}
             <div className='wf-lookup-editor-actions'>
               <button
                 type='button'
@@ -1360,13 +1729,35 @@ export const WordFlowLookupSheet: React.FC = () => {
     </div>
   );
 
+  const lightboxNode = lightboxSrc ? (
+    <div
+      className='wf-lookup-lightbox'
+      role='dialog'
+      aria-label='配图预览'
+      onClick={(e) => {
+        e.stopPropagation();
+        setLightboxSrc(null);
+      }}
+    >
+      <img src={lightboxSrc} alt='词条配图预览' />
+    </div>
+  ) : null;
+
   if (isHoverPopover) {
-    return cardBody;
+    return (
+      <>
+        {cardBody}
+        {lightboxNode}
+      </>
+    );
   }
 
   return (
-    <div className='wf-lookup-backdrop' onClick={handleCloseLookup}>
-      {cardBody}
-    </div>
+    <>
+      <div className='wf-lookup-backdrop' onClick={handleCloseLookup}>
+        {cardBody}
+      </div>
+      {lightboxNode}
+    </>
   );
 };

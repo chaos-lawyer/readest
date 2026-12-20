@@ -35,6 +35,8 @@ interface WordFlowState {
   settings: WordFlowSettings;
   statusMap: Map<string, WordFlowStatus>;
   lemmaStatusMap: Map<string, WordFlowStatus>;
+  senseHintSet: Set<string>;
+  lemmaSenseHintSet: Set<string>;
   phraseIndex: PhraseIndex;
   entriesCount: number;
   entriesVersion: number;
@@ -115,36 +117,75 @@ function pickHigherStatus(
   return incoming > current ? incoming : current;
 }
 
+function hasActiveLearningSense(entry: WordFlowEntry): boolean {
+  return Boolean(
+    entry.status === WF_STATUS.KNOWN &&
+      Array.isArray(entry.ankiSenses) &&
+      entry.ankiSenses.some((s) => !s.paused && !s.mastered && s.contextStableIds.length > 0),
+  );
+}
+
 export function buildStatusMaps(entries: WordFlowEntry[]): {
   statusMap: Map<string, WordFlowStatus>;
   lemmaStatusMap: Map<string, WordFlowStatus>;
+  senseHintSet: Set<string>;
+  lemmaSenseHintSet: Set<string>;
 } {
   const statusMap = new Map<string, WordFlowStatus>();
   const lemmaStatusMap = new Map<string, WordFlowStatus>();
+  const senseHintSet = new Set<string>();
+  const lemmaSenseHintSet = new Set<string>();
 
   for (const entry of entries) {
     const key = normalizeTerm(entry.normalizedTerm);
     if (!key) continue;
     statusMap.set(key, entry.status);
+    const activeSense = hasActiveLearningSense(entry);
+    if (activeSense) senseHintSet.add(key);
 
     if (!entry.exactOnly && !key.includes(' ')) {
       const lemmaKey = normalizeTerm(entry.lemma) || resolveCanonicalLemma(key);
       if (lemmaKey) {
         lemmaStatusMap.set(lemmaKey, pickHigherStatus(lemmaStatusMap.get(lemmaKey), entry.status));
+        if (activeSense) lemmaSenseHintSet.add(lemmaKey);
       }
     }
   }
 
   for (const entry of entries) {
     if (Array.isArray(entry.forms)) {
+      const activeSense = hasActiveLearningSense(entry);
       for (const f of entry.forms) {
         const fk = normalizeTerm(f);
-        if (fk && !statusMap.has(fk)) statusMap.set(fk, entry.status);
+        if (fk && !statusMap.has(fk)) {
+          statusMap.set(fk, entry.status);
+          if (activeSense) senseHintSet.add(fk);
+        }
       }
     }
   }
 
-  return { statusMap, lemmaStatusMap };
+  return { statusMap, lemmaStatusMap, senseHintSet, lemmaSenseHintSet };
+}
+
+export function hasTermSenseHint(
+  rawTerm: string,
+  statusMap: Map<string, WordFlowStatus>,
+  senseHintSet: Set<string>,
+  lemmaSenseHintSet: Set<string>,
+  lemmaMatchingEnabled = true,
+): boolean {
+  const term = normalizeTerm(rawTerm);
+  if (!term || term.includes(' ')) return false;
+  if (statusMap.has(term)) return senseHintSet.has(term);
+  if (!lemmaMatchingEnabled) return false;
+  if (lemmaSenseHintSet.has(term)) return true;
+  const candidates = getLemmaCandidates(term).filter((item) => item.confidence !== 'low');
+  for (const candidate of candidates) {
+    if (statusMap.has(candidate.lemma)) return senseHintSet.has(candidate.lemma);
+    if (lemmaSenseHintSet.has(candidate.lemma)) return true;
+  }
+  return false;
 }
 
 export function resolveTermStatus(
@@ -185,6 +226,8 @@ export const useWordFlowStore = create<WordFlowState>((set, get) => ({
   settings: loadWordFlowSettings(),
   statusMap: new Map(),
   lemmaStatusMap: new Map(),
+  senseHintSet: new Set(),
+  lemmaSenseHintSet: new Set(),
   phraseIndex: updatePhraseIndex([]),
   entriesCount: 0,
   entriesVersion: 0,
@@ -207,12 +250,15 @@ export const useWordFlowStore = create<WordFlowState>((set, get) => ({
       } catch (err) {
         console.warn('WordFlow IndexedDB init failed:', err);
       }
-      const { statusMap, lemmaStatusMap } = buildStatusMaps(entries);
+      const { statusMap, lemmaStatusMap, senseHintSet, lemmaSenseHintSet } =
+        buildStatusMaps(entries);
       set((state) => ({
         initialized: true,
         settings: state.settings === initialSettings ? savedSettings : state.settings,
         statusMap,
         lemmaStatusMap,
+        senseHintSet,
+        lemmaSenseHintSet,
         phraseIndex: updatePhraseIndex(entries, state.phraseIndex),
         entriesCount: entries.length,
         entriesVersion: state.entriesVersion + 1,
@@ -233,10 +279,12 @@ export const useWordFlowStore = create<WordFlowState>((set, get) => ({
 
   refreshEntries: async () => {
     const entries = await getAllEntries();
-    const { statusMap, lemmaStatusMap } = buildStatusMaps(entries);
+    const { statusMap, lemmaStatusMap, senseHintSet, lemmaSenseHintSet } = buildStatusMaps(entries);
     set((state) => ({
       statusMap,
       lemmaStatusMap,
+      senseHintSet,
+      lemmaSenseHintSet,
       phraseIndex: updatePhraseIndex(entries, state.phraseIndex),
       entriesCount: entries.length,
       entriesVersion: state.entriesVersion + 1,

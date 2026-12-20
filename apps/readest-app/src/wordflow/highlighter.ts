@@ -49,6 +49,10 @@ html[data-wf-enabled="1"] .wf-word[data-wf-status="4"],
 html[data-wf-enabled="1"] .wf-word[data-wf-status="-1"] {
   background-color: transparent;
 }
+html[data-wf-enabled="1"] .wf-word[data-wf-status="4"][data-wf-sense-hint="1"] {
+  text-decoration: underline dashed rgba(15, 118, 110, 0.58) 1.5px;
+  text-underline-offset: 3px;
+}
 `;
 
 function ensureStoreSubscription(): void {
