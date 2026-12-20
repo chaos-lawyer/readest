@@ -388,16 +388,10 @@ export const WordFlowLookupSheet: React.FC = () => {
     };
   }, [activeLookup, viewTarget, settings]);
 
-  // Refresh collocations for current single-word view
+  // Refresh collocations for current single-word view (including ignored base words like take/get/on)
   useEffect(() => {
     const activeTerm = viewTarget?.term || activeLookup?.term || '';
-    if (
-      !activeLookup ||
-      !activeTerm ||
-      activeTerm.includes(' ') ||
-      editing ||
-      entry?.status === WF_STATUS.IGNORED
-    ) {
+    if (!activeLookup || !activeTerm || activeTerm.includes(' ') || editing) {
       setCollocations([]);
       return;
     }
@@ -1033,7 +1027,7 @@ export const WordFlowLookupSheet: React.FC = () => {
         )}
 
         {/* Contextual collocation recommendations */}
-        {!ignored && !editing && collocations.length > 0 && (
+        {!editing && collocations.length > 0 && (
           <div className='wf-lookup-collocations'>
             {collocations.map((item) => {
               const savedStatus = item.savedEntry?.status;
