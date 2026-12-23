@@ -54,10 +54,24 @@ const closeResources = async (bookDoc: ExtractableBookDoc | null, file: Closable
   }
 };
 
-export const extractBookSampleTexts = async (
+const WORD_COUNT_TOKEN_RE =
+  /[A-Za-z]+(?:['’-][A-Za-z]+)*|[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g;
+
+export const countTextWords = (text: string): number => {
+  if (!text) return 0;
+  const matches = text.match(WORD_COUNT_TOKEN_RE);
+  return matches ? matches.length : 0;
+};
+
+export interface ExtractedBookAnalysisData {
+  chunks: string[];
+  bookWordCount: number;
+}
+
+export const extractBookAnalysisData = async (
   appService: Pick<AppService, 'loadBookContent' | 'resolveNativeBookFilePath'>,
   book: Book,
-): Promise<string[]> => {
+): Promise<ExtractedBookAnalysisData> => {
   let file: ClosableFile | null = null;
   let bookDoc: ExtractableBookDoc | null = null;
 
@@ -73,31 +87,41 @@ export const extractBookSampleTexts = async (
     bookDoc = opened.book as ExtractableBookDoc;
 
     const sections = bookDoc?.sections ?? [];
-    if (!sections.length) return [];
+    if (!sections.length) return { chunks: [], bookWordCount: 0 };
 
-    const indices = pickSectionIndices(sections.length);
+    const sampleSet = new Set(pickSectionIndices(sections.length));
     const chunks: string[] = [];
-    let totalChars = 0;
+    let sampledChars = 0;
+    let bookWordCount = 0;
 
-    for (const idx of indices) {
+    for (let idx = 0; idx < sections.length; idx++) {
       const section = sections[idx];
       if (!section || typeof section.createDocument !== 'function') continue;
       try {
         const doc = await section.createDocument();
         const text = doc?.body?.textContent ?? doc?.documentElement?.textContent ?? '';
         const trimmed = text.trim();
-        if (trimmed.length > 0) {
+        if (!trimmed.length) continue;
+        bookWordCount += countTextWords(trimmed);
+        if (sampleSet.has(idx) && sampledChars < TARGET_SAMPLE_CHARS) {
           chunks.push(trimmed);
-          totalChars += trimmed.length;
-          if (totalChars >= TARGET_SAMPLE_CHARS) break;
+          sampledChars += trimmed.length;
         }
       } catch {
-        // Skip unreadable section and continue sampling
+        // Skip unreadable section and continue
       }
     }
 
-    return chunks;
+    return { chunks, bookWordCount };
   } finally {
     await closeResources(bookDoc, file);
   }
+};
+
+export const extractBookSampleTexts = async (
+  appService: Pick<AppService, 'loadBookContent' | 'resolveNativeBookFilePath'>,
+  book: Book,
+): Promise<string[]> => {
+  const { chunks } = await extractBookAnalysisData(appService, book);
+  return chunks;
 };

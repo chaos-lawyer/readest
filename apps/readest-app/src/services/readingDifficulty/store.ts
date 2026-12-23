@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import type { Book } from '@/types/book';
 import type { AppService } from '@/types/system';
 import { analyzeTextDifficultyFull, loadFrequencyMap } from './analyzer';
-import { canAnalyzeBookDifficulty, extractBookSampleTexts } from './extractor';
+import { canAnalyzeBookDifficulty, extractBookAnalysisData } from './extractor';
 import { loadAllLemmaProfiles, putLemmaProfile, type BookLemmaProfile } from './lemmaDb';
 import { READING_DIFFICULTY_VERSION, type BookReadingDifficulty } from './types';
 
@@ -95,9 +95,15 @@ const processQueue = async () => {
 
       setAnalyzing(book.hash, true);
       try {
-        const texts = await extractBookSampleTexts(appService, book);
-        const { difficulty, lemmaProfile } = analyzeTextDifficultyFull(texts, freqMap);
-        useReadingDifficultyStore.getState().setDifficulty(book.hash, difficulty, lemmaProfile);
+        const { chunks, bookWordCount } = await extractBookAnalysisData(appService, book);
+        const { difficulty, lemmaProfile } = analyzeTextDifficultyFull(chunks, freqMap);
+        const enrichedDifficulty: BookReadingDifficulty = {
+          ...difficulty,
+          bookWordCount: bookWordCount > 0 ? bookWordCount : difficulty.totalWords,
+        };
+        useReadingDifficultyStore
+          .getState()
+          .setDifficulty(book.hash, enrichedDifficulty, lemmaProfile);
       } catch (err) {
         failedHashes.add(book.hash);
         console.warn('[readingDifficulty] failed to analyze book', book.hash, err);
@@ -185,13 +191,17 @@ export const useReadingDifficultyStore = create<ReadingDifficultyState>((set, ge
     failedHashes.delete(book.hash);
     setAnalyzing(book.hash, true);
     try {
-      const [freqMap, texts] = await Promise.all([
+      const [freqMap, { chunks, bookWordCount }] = await Promise.all([
         loadFrequencyMap(),
-        extractBookSampleTexts(appService, book),
+        extractBookAnalysisData(appService, book),
       ]);
-      const { difficulty, lemmaProfile } = analyzeTextDifficultyFull(texts, freqMap);
-      get().setDifficulty(book.hash, difficulty, lemmaProfile);
-      return difficulty;
+      const { difficulty, lemmaProfile } = analyzeTextDifficultyFull(chunks, freqMap);
+      const enrichedDifficulty: BookReadingDifficulty = {
+        ...difficulty,
+        bookWordCount: bookWordCount > 0 ? bookWordCount : difficulty.totalWords,
+      };
+      get().setDifficulty(book.hash, enrichedDifficulty, lemmaProfile);
+      return enrichedDifficulty;
     } catch (err) {
       console.warn('[readingDifficulty] reanalyzeBook failed', book.hash, err);
       return null;

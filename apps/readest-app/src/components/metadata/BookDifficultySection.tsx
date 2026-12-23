@@ -6,6 +6,7 @@ import { useEnv } from '@/context/EnvContext';
 import {
   canAnalyzeBookDifficulty,
   computePersonalCoverage,
+  formatBookWordCount,
   formatVocabSize,
   getDifficultyTierMeta,
   useReadingDifficultyStore,
@@ -92,7 +93,7 @@ const BookDifficultySection: React.FC<BookDifficultySectionProps> = ({ book }) =
       ) : (
         <div className='space-y-3'>
           {/* Summary KPI row */}
-          <div className='grid grid-cols-3 gap-2'>
+          <div className='grid grid-cols-2 gap-2 sm:grid-cols-4'>
             <div className='eink-bordered bg-base-200/60 rounded-lg p-2.5'>
               <div className='text-neutral-content/60 text-[11px]'>难度分级</div>
               <div className='mt-1 flex items-center gap-1.5'>
@@ -106,6 +107,13 @@ const BookDifficultySection: React.FC<BookDifficultySectionProps> = ({ book }) =
                     {tierMeta.tier} · {tierMeta.label}
                   </span>
                 )}
+              </div>
+            </div>
+            <div className='eink-bordered bg-base-200/60 rounded-lg p-2.5'>
+              <div className='text-neutral-content/60 text-[11px]'>全书字数</div>
+              <div className='mt-1 text-sm font-semibold tabular-nums'>
+                {formatBookWordCount(validDifficulty.bookWordCount || validDifficulty.totalWords) ||
+                  '—'}
               </div>
             </div>
             <div className='eink-bordered bg-base-200/60 rounded-lg p-2.5'>

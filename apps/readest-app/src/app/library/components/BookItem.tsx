@@ -15,6 +15,7 @@ import { splitDuration } from '@/utils/time';
 import { INDETERMINATE_PROGRESS } from '@/utils/transfer';
 import {
   computePersonalCoverage,
+  formatBookWordCount,
   formatVocabSize,
   getDifficultyTierMeta,
   useReadingDifficultyStore,
@@ -77,9 +78,11 @@ const BookItem: React.FC<BookItemProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [validDifficulty, lemmaProfile, wfStatusMap, wfLemmaStatusMap, wfEntriesVersion],
   );
+  const bookWordCount = validDifficulty?.bookWordCount || validDifficulty?.totalWords || 0;
+  const wordCountLabel = bookWordCount > 0 ? formatBookWordCount(bookWordCount) : '';
   const difficultyTooltip =
     validDifficulty && difficultyMeta
-      ? `${difficultyMeta.label} (${difficultyMeta.tier}) · 95%覆盖约 ${formatVocabSize(validDifficulty.vocabSize95)} 词 · 98%覆盖约 ${formatVocabSize(validDifficulty.vocabSize98)} 词${personalCoverage ? ` · WordFlow熟词 ${personalCoverage.knownPct}%` : ''}`
+      ? `${difficultyMeta.label} (${difficultyMeta.tier})${wordCountLabel ? ` · 全书约 ${wordCountLabel}` : ''} · 95%覆盖约 ${formatVocabSize(validDifficulty.vocabSize95)} 词 · 98%覆盖约 ${formatVocabSize(validDifficulty.vocabSize98)} 词${personalCoverage ? ` · WordFlow熟词 ${personalCoverage.knownPct}%` : ''}`
       : undefined;
 
   // Reset during render, not in an effect: a cached cover reports its size
@@ -224,7 +227,9 @@ const BookItem: React.FC<BookItemProps> = ({
               difficultyMeta.badgeClassName,
             )}
           >
-            {difficultyMeta.shortLabel}·{formatVocabSize(validDifficulty.vocabSize95)}
+            {wordCountLabel
+              ? `${difficultyMeta.shortLabel}·${wordCountLabel}`
+              : difficultyMeta.shortLabel}
           </span>
         )}
         {bookSelected && (
@@ -314,8 +319,10 @@ const BookItem: React.FC<BookItemProps> = ({
                   )}
                 >
                   {mode === 'list'
-                    ? `${difficultyMeta.shortLabel} · ${difficultyMeta.label} · ${formatVocabSize(validDifficulty.vocabSize95)}${personalCoverage && personalCoverage.knownPct > 0 ? ` · 熟词${Math.round(personalCoverage.knownPct)}%` : ''}`
-                    : `${difficultyMeta.shortLabel} · ${formatVocabSize(validDifficulty.vocabSize95)}`}
+                    ? `${difficultyMeta.shortLabel} · ${difficultyMeta.label}${wordCountLabel ? ` · ${wordCountLabel}` : ''}${personalCoverage && personalCoverage.knownPct > 0 ? ` · 熟词${Math.round(personalCoverage.knownPct)}%` : ''}`
+                    : wordCountLabel
+                      ? `${difficultyMeta.shortLabel} · ${wordCountLabel}`
+                      : difficultyMeta.shortLabel}
                 </span>
               )}
             </div>

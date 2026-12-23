@@ -2,7 +2,7 @@ export type ReadingDifficultyTier = 'A2' | 'B1' | 'B2' | 'C1' | 'C2';
 
 export type ReadingDifficultyStatus = 'ok' | 'non-english' | 'insufficient';
 
-export const READING_DIFFICULTY_VERSION = 3;
+export const READING_DIFFICULTY_VERSION = 4;
 
 export interface HardWordSample {
   word: string;
@@ -19,6 +19,8 @@ export interface BookReadingDifficulty {
   vocabSize98: number;
   tier: ReadingDifficultyTier;
   totalWords: number;
+  /** Full-book word count (English words + CJK characters across all sections) */
+  bookWordCount?: number;
   uniqueLemmas: number;
   /** Percentage breakdown across [<=3K, 3K-5K, 5K-8K, 8K-12K, 12K+] */
   buckets: [number, number, number, number, number];
@@ -64,6 +66,16 @@ export const formatVocabSize = (vocabSize: number): string => {
   if (vocabSize < 1000) return `${Math.max(100, Math.round(vocabSize / 100) * 100)}`;
   const k = vocabSize / 1000;
   return k >= 10 ? `${Math.round(k)}K` : `${k.toFixed(1).replace(/\.0$/, '')}K`;
+};
+
+export const formatBookWordCount = (wordCount: number): string => {
+  if (!Number.isFinite(wordCount) || wordCount <= 0) return '';
+  if (wordCount < 1000) return `${Math.round(wordCount)}字`;
+  if (wordCount < 10000) {
+    return `${(wordCount / 1000).toFixed(1).replace(/\.0$/, '')}千字`;
+  }
+  const wan = wordCount / 10000;
+  return wan >= 100 ? `${Math.round(wan)}万字` : `${wan.toFixed(1).replace(/\.0$/, '')}万字`;
 };
 
 const TIER_META: Record<ReadingDifficultyTier, DifficultyTierMeta> = {

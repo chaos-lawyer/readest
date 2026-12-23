@@ -779,6 +779,8 @@ export async function syncWithServer(config: SyncServerConfig): Promise<{
 
   const contextIds = new Set(pushContexts.map((context) => context.stableId));
   const { useLibraryStore } = await import('@/store/libraryStore');
+  const { useReadingDifficultyStore } = await import('@/services/readingDifficulty');
+  const difficultyByHash = useReadingDifficultyStore.getState().byHash;
   const { library, libraryLoaded } = useLibraryStore.getState();
   const readingBooks = libraryLoaded
     ? library.flatMap((book) => {
@@ -806,12 +808,17 @@ export async function syncWithServer(config: SyncServerConfig): Promise<{
         else if (status === 'reading' && hasProgress) {
           percent = Math.min(99, Math.round((page / total) * 100));
         }
+        const diff = difficultyByHash[book.hash];
+        const wordCount = hidden
+          ? 0
+          : toNonNegInt(diff?.bookWordCount || (diff?.status === 'ok' ? diff.totalWords : 0));
         return [
           {
             bookId: book.hash,
             title: hidden ? '' : book.title.slice(0, 300),
             status,
             percent,
+            wordCount,
             updatedAt: Math.max(updatedAt, statusUpdatedAt),
             statusUpdatedAt,
             ...(!hidden && (book.coverHash || (book.coverHash === null && book.coverUpdatedAt))
